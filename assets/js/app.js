@@ -1,0 +1,3720 @@
+/**
+ * Hetxa OMS - Frontend Controller
+ */
+
+const state = {
+    cities: [],
+    products: [],
+    couriers: [],
+    customers: [],
+    users: [],
+    orderItems: [],
+    prodPage: 1,
+    custPage: 1,
+};
+
+const STATUS_OPTIONS = [
+    'pending', 'confirmed', 'packing', 'ready_to_dispatch',
+    'dispatched', 'delivered', 'returned', 'cancelled'
+];
+
+function canDo(permission) {
+    const perms = window.CURRENT_USER && Array.isArray(window.CURRENT_USER.permissions)
+        ? window.CURRENT_USER.permissions
+        : [];
+    return perms.includes(permission);
+}
+
+function applyRoleVisibility() {
+    if (!canDo('manage_products')) {
+        const el = document.getElementById('btnOpenAddProduct');
+        if (el) el.style.display = 'none';
+    }
+    if (!canDo('manage_customers')) {
+        const el = document.getElementById('btnOpenAddCustomer');
+        if (el) el.style.display = 'none';
+    }
+    if (!canDo('manage_courier_api')) {
+        const el = document.getElementById('btnToggleCourierApiBox');
+        if (el) el.style.display = 'none';
+    }
+}
+
+// --- Initialization ---
+document.addEventListener('DOMContentLoaded', async () => {
+    applyRoleVisibility();
+    bindSharedModalsAndDrawers();
+    refreshPendingBadge();
+
+    if (document.getElementById('dashPeriod')) {
+        bindDashboardEvents();
+        loadDashboard();
+    }
+    if (document.getElementById('ordersTableBody')) {
+        bindOrdersEvents();
+        loadOrders();
+    }
+    if (document.getElementById('quickOrderForm')) {
+        await loadMasterData();
+        bindQuickOrderEvents();
+    }
+    if (document.getElementById('productsTableBody')) {
+        bindProductsEvents();
+        loadProducts();
+    }
+    if (document.getElementById('customersTableBody')) {
+        await loadMasterData();
+        bindCustomersEvents();
+        loadCustomers();
+    }
+    if (document.getElementById('btnRunCalc')) {
+        await loadMasterData();
+        bindRateCalcEvents();
+    }
+    if (document.getElementById('dispatchTableBody')) {
+        await loadMasterData();
+        bindDispatchEvents();
+        loadDispatchQueue();
+        loadCourierApiSettings();
+    }
+    if (document.getElementById('returnsTableBody')) {
+        bindReturnsEvents();
+        loadReturnsPage();
+    }
+    if (document.getElementById('usersTableBody')) {
+        bindUsersEvents();
+        loadUsers();
+    }
+    if (document.getElementById('codTableBody')) {
+        await loadMasterData();
+        bindCodReconciliationEvents();
+        loadCodReconciliation();
+        loadPaymentLedger();
+    }
+    if (document.getElementById('invMovementsBody')) {
+        bindInventoryEvents();
+        loadInventoryPage();
+    }
+});
+
+function bindSharedModalsAndDrawers() {
+    const closeModalBtn = document.getElementById('btnCloseModal');
+    const modalBackdrop = document.getElementById('modalBackdrop');
+    if (closeModalBtn) closeModalBtn.addEventListener('click', closeModal);
+    if (modalBackdrop) modalBackdrop.addEventListener('click', closeModal);
+
+    // Product Drawer shared handlers
+    const btnCloseDrawer = document.getElementById('btnCloseDrawer');
+    const btnBackProductDrawer = document.getElementById('btnBackProductDrawer');
+    const drawerBackdrop = document.getElementById('drawerBackdrop');
+    const btnClearProduct = document.getElementById('btnClearProduct');
+    const productForm = document.getElementById('productForm');
+    if (btnCloseDrawer) btnCloseDrawer.addEventListener('click', closeProductDrawer);
+    if (btnBackProductDrawer) btnBackProductDrawer.addEventListener('click', closeProductDrawer);
+    if (drawerBackdrop) drawerBackdrop.addEventListener('click', closeProductDrawer);
+    if (btnClearProduct) btnClearProduct.addEventListener('click', resetProductForm);
+    if (productForm) productForm.addEventListener('submit', saveProduct);
+    const btnAddProdVariant = document.getElementById('btnAddProdVariant');
+    if (btnAddProdVariant) btnAddProdVariant.addEventListener('click', () => addProdVariantRow());
+
+    // Customer Drawer shared handlers (works on both customers.php and add-order.php)
+    const btnCloseCustDrawer = document.getElementById('btnCloseCustDrawer');
+    const btnBackCustomerDrawer = document.getElementById('btnBackCustomerDrawer');
+    const custDrawerBackdrop = document.getElementById('custDrawerBackdrop');
+    const btnCloseCustomerView = document.getElementById('btnCloseCustomerView');
+    const btnClearCustomer = document.getElementById('btnClearCustomer');
+    const customerForm = document.getElementById('customerForm');
+    if (btnCloseCustDrawer) btnCloseCustDrawer.addEventListener('click', closeCustomerDrawer);
+    if (btnBackCustomerDrawer) btnBackCustomerDrawer.addEventListener('click', closeCustomerDrawer);
+    if (custDrawerBackdrop) custDrawerBackdrop.addEventListener('click', closeCustomerDrawer);
+    if (btnCloseCustomerView) btnCloseCustomerView.addEventListener('click', closeCustomerDrawer);
+    if (btnClearCustomer) btnClearCustomer.addEventListener('click', () => resetCustomerForm(false));
+    if (customerForm) customerForm.addEventListener('submit', saveCustomer);
+}
+
+async function refreshPendingBadge() {
+    const badge = document.getElementById('topbarPendingBadge');
+    if (!badge) return;
+    try {
+        const res = await fetch('api/orders.php?page_size=1');
+        const data = await res.json();
+        if (data.status === 'success') {
+            const pendingCount = Number(data.stats.pending_orders || 0);
+            badge.textContent = pendingCount;
+            badge.classList.toggle('hidden', pendingCount <= 0);
+        }
+    } catch (e) {
+        // ignore badge fetch errors
+    }
+}
+
+// --- Master Data ---
+async function loadMasterData() {
+    try {
+        const res = await fetch('api/master_data.php');
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        state.cities = data.cities;
+        state.products = data.products;
+        state.couriers = data.couriers;
+        state.customers = data.customers || [];
+        state.users = data.users || [];
+
+        populateCitySelect('cityId');
+        populateCitySelect('calcCityId');
+        populateCitySelect('editCustCity');
+        syncCityComboboxFromHidden('cityId');
+        populateOrderDropdowns();
+    } catch (err) {
+        showToast('Failed to load master data', 'error');
+    }
+}
+
+function populateOrderDropdowns() {
+    const custSel = document.getElementById('orderCustomerId');
+    if (custSel) {
+        custSel.innerHTML = '<option value="">Existing Customer (Optional)...</option>';
+        state.customers.forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = c.id;
+            opt.textContent = `${c.name} (${c.phone})`;
+            custSel.appendChild(opt);
+        });
+    }
+
+    const prodSel = document.getElementById('orderProductPicker');
+    if (prodSel) {
+        prodSel.innerHTML = '<option value="">+ Add from Product List...</option>';
+        state.products.forEach(p => {
+            const opt = document.createElement('option');
+            opt.value = p.id;
+            opt.textContent = `${p.name} — Rs.${p.selling_price} (Avail: ${p.available_qty})`;
+            prodSel.appendChild(opt);
+        });
+    }
+
+    const chipsEl = document.getElementById('quickProductChips');
+    if (chipsEl) {
+        chipsEl.innerHTML = state.products.slice(0, 8).map(p => `
+            <button type="button" class="prod-chip" onclick="quickAddProduct(${p.id})" title="Click to add to order">
+                <span class="chip-add-plus">+</span>
+                <span class="chip-name">${escapeHtml(p.name)}</span>
+                <span class="chip-price">Rs.${formatMoney(p.selling_price)}</span>
+                <span class="chip-stock">${p.available_qty} left</span>
+            </button>
+        `).join('');
+    }
+
+    const userSel = document.getElementById('orderAssignee');
+    if (userSel) {
+        userSel.innerHTML = '<option value="">Select Assignee...</option>';
+        state.users.forEach((u, idx) => {
+            const opt = document.createElement('option');
+            opt.value = u.id;
+            opt.textContent = `${u.name} (${u.role})`;
+            if (idx === 0) opt.selected = true;
+            userSel.appendChild(opt);
+        });
+    }
+}
+
+function populateCitySelect(elementId) {
+    const sel = document.getElementById(elementId);
+    if (!sel || sel.tagName !== 'SELECT') return;
+    sel.innerHTML = '<option value="">Select City...</option>';
+    state.cities.forEach(c => {
+        const opt = document.createElement('option');
+        opt.value = c.id;
+        opt.textContent = `${c.name} (${c.district_name})`;
+        sel.appendChild(opt);
+    });
+}
+
+function setCityComboboxValue(hiddenId, cityId) {
+    const hidden = document.getElementById(hiddenId);
+    const input = document.getElementById('citySearchInput');
+    const clearBtn = document.getElementById('btnClearCity');
+    if (!hidden) return;
+
+    if (!cityId) {
+        hidden.value = '';
+        if (input) input.value = '';
+        if (clearBtn) clearBtn.classList.add('hidden');
+        return;
+    }
+
+    const found = state.cities.find(c => Number(c.id) === Number(cityId));
+    hidden.value = String(cityId);
+    if (input) {
+        input.value = found ? `${found.name} (${found.district_name})` : '';
+    }
+    if (clearBtn) {
+        clearBtn.classList.toggle('hidden', !(input && input.value.trim()));
+    }
+}
+
+function syncCityComboboxFromHidden(hiddenId) {
+    const hidden = document.getElementById(hiddenId);
+    if (hidden && hidden.tagName === 'INPUT' && hidden.value) {
+        setCityComboboxValue(hiddenId, hidden.value);
+    }
+}
+
+function initCityCombobox() {
+    const combobox = document.getElementById('orderCityCombobox');
+    const hidden = document.getElementById('cityId');
+    const input = document.getElementById('citySearchInput');
+    const menu = document.getElementById('cityDropdownMenu');
+    const clearBtn = document.getElementById('btnClearCity');
+    if (!combobox || !hidden || !input || !menu) return;
+
+    let activeIndex = -1;
+    let currentMatches = [];
+
+    function filterCities(query) {
+        const q = query.trim().toLowerCase();
+        if (!q) return state.cities.slice(0, 80);
+
+        const scored = [];
+        for (const c of state.cities) {
+            const nameL = c.name.toLowerCase();
+            const distL = (c.district_name || '').toLowerCase();
+            const postalL = (c.postal_code || '').toLowerCase();
+            if (nameL.includes(q) || distL.includes(q) || postalL.includes(q)) {
+                const rank = nameL.startsWith(q) ? 0 : (distL.startsWith(q) ? 1 : 2);
+                scored.push({ city: c, rank });
+            }
+        }
+        scored.sort((a, b) => a.rank - b.rank || a.city.name.localeCompare(b.city.name));
+        return scored.map(s => s.city);
+    }
+
+    function highlightMatch(text, query) {
+        const safe = escapeHtml(text);
+        const q = query.trim();
+        if (!q) return safe;
+        const idx = text.toLowerCase().indexOf(q.toLowerCase());
+        if (idx === -1) return safe;
+        return (
+            escapeHtml(text.slice(0, idx)) +
+            '<mark class="city-hl">' + escapeHtml(text.slice(idx, idx + q.length)) + '</mark>' +
+            escapeHtml(text.slice(idx + q.length))
+        );
+    }
+
+    function renderMenu(query) {
+        currentMatches = filterCities(query);
+        activeIndex = currentMatches.length > 0 ? 0 : -1;
+
+        if (!currentMatches.length) {
+            menu.innerHTML = '<div class="city-option-empty">No matching city found. Try another town or district.</div>';
+            menu.classList.remove('hidden');
+            return;
+        }
+
+        const selectedId = Number(hidden.value);
+        menu.innerHTML = currentMatches.map((c, idx) => `
+            <div class="city-option ${idx === activeIndex ? 'highlighted' : ''} ${c.id === selectedId ? 'selected' : ''}"
+                 data-idx="${idx}" data-city-id="${c.id}">
+                <div class="city-opt-main">
+                    <span class="city-opt-name">${highlightMatch(c.name, query)}</span>
+                    ${c.postal_code ? `<span class="city-opt-postal">${escapeHtml(c.postal_code)}</span>` : ''}
+                </div>
+                <span class="city-dist-tag">${highlightMatch(c.district_name || '', query)}</span>
+            </div>
+        `).join('');
+        menu.classList.remove('hidden');
+    }
+
+    function selectCity(city) {
+        setCityComboboxValue('cityId', city.id);
+        menu.classList.add('hidden');
+        calculateOrderRates();
+    }
+
+    function updateHighlight() {
+        const items = menu.querySelectorAll('.city-option');
+        items.forEach((el, idx) => {
+            el.classList.toggle('highlighted', idx === activeIndex);
+        });
+        if (activeIndex >= 0 && items[activeIndex]) {
+            items[activeIndex].scrollIntoView({ block: 'nearest' });
+        }
+    }
+
+    input.addEventListener('focus', () => {
+        // Show full list or filtered matches on focus
+        const q = hidden.value ? '' : input.value;
+        renderMenu(q);
+    });
+
+    input.addEventListener('input', () => {
+        hidden.value = '';
+        if (clearBtn) clearBtn.classList.toggle('hidden', !input.value.trim());
+        renderMenu(input.value);
+    });
+
+    input.addEventListener('keydown', e => {
+        if (menu.classList.contains('hidden')) {
+            if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                renderMenu(input.value);
+            }
+            return;
+        }
+
+        if (e.key === 'ArrowDown') {
+            e.preventDefault();
+            if (currentMatches.length) {
+                activeIndex = (activeIndex + 1) % currentMatches.length;
+                updateHighlight();
+            }
+        } else if (e.key === 'ArrowUp') {
+            e.preventDefault();
+            if (currentMatches.length) {
+                activeIndex = (activeIndex - 1 + currentMatches.length) % currentMatches.length;
+                updateHighlight();
+            }
+        } else if (e.key === 'Enter') {
+            if (activeIndex >= 0 && currentMatches[activeIndex]) {
+                e.preventDefault();
+                selectCity(currentMatches[activeIndex]);
+            }
+        } else if (e.key === 'Escape') {
+            menu.classList.add('hidden');
+        }
+    });
+
+    menu.addEventListener('mousedown', e => {
+        const opt = e.target.closest('.city-option');
+        if (!opt) return;
+        e.preventDefault();
+        const cid = parseInt(opt.dataset.cityId, 10);
+        const city = state.cities.find(c => Number(c.id) === cid);
+        if (city) selectCity(city);
+    });
+
+    input.addEventListener('blur', () => {
+        setTimeout(() => {
+            menu.classList.add('hidden');
+            const val = input.value.trim();
+            if (!val) {
+                if (hidden.value) {
+                    hidden.value = '';
+                    calculateOrderRates();
+                }
+                if (clearBtn) clearBtn.classList.add('hidden');
+                return;
+            }
+
+            if (!hidden.value) {
+                const q = val.toLowerCase();
+                const exact = state.cities.find(c =>
+                    c.name.toLowerCase() === q ||
+                    `${c.name} (${c.district_name})`.toLowerCase() === q
+                );
+                if (exact) {
+                    selectCity(exact);
+                } else if (currentMatches.length === 1) {
+                    selectCity(currentMatches[0]);
+                }
+            }
+        }, 120);
+    });
+
+    if (clearBtn) {
+        clearBtn.addEventListener('click', () => {
+            setCityComboboxValue('cityId', '');
+            calculateOrderRates();
+            input.focus();
+            renderMenu('');
+        });
+    }
+}
+
+// --- Analytics Dashboard ---
+function bindDashboardEvents() {
+    document.getElementById('dashPeriod').addEventListener('change', loadDashboard);
+}
+
+async function loadDashboard() {
+    const periodEl = document.getElementById('dashPeriod');
+    const period = periodEl ? periodEl.value : 'all';
+    const periodLabel = periodEl ? periodEl.selectedOptions[0].textContent : 'All Time';
+    document.getElementById('salesPeriodLabel').textContent = periodLabel;
+
+    try {
+        const res = await fetch(`api/dashboard.php?period=${encodeURIComponent(period)}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        const s = data.summary;
+        const totalOrders = Number(s.total_count) || 0;
+        const pct = (n, d) => (d > 0 ? Math.round((Number(n) / d) * 100) : 0);
+
+        document.getElementById('orderSummaryCards').innerHTML = [
+            renderKpiCard('Total', s.total_amount, s.total_count, totalOrders > 0 ? 100 : 0, 'kpi-charcoal'),
+            renderKpiCard('Pending', s.pending_amount, s.pending_count, pct(s.pending_count, totalOrders), 'kpi-orange'),
+            renderKpiCard('Converted', s.converted_amount, s.converted_count, pct(s.converted_count, totalOrders), 'kpi-green'),
+            renderKpiCard('Cancelled', s.lost_amount, s.lost_count, pct(s.lost_count, totalOrders), 'kpi-red'),
+        ].join('');
+
+        const salesTotalCount = Number(s.converted_count) || 0;
+        document.getElementById('salesSummaryCards').innerHTML = [
+            renderKpiCard('Total Sales', s.converted_amount, salesTotalCount, salesTotalCount > 0 ? 100 : 0, 'kpi-charcoal-orange'),
+            renderKpiCard('In Progress', s.inprogress_amount, s.inprogress_count, pct(s.inprogress_count, salesTotalCount), 'kpi-amber'),
+            renderKpiCard('Delivered', s.delivered_amount, s.delivered_count, pct(s.delivered_count, salesTotalCount), 'kpi-teal'),
+            renderKpiCard('Returned', s.returned_amount, s.returned_count, pct(s.returned_count, salesTotalCount), 'kpi-crimson'),
+        ].join('');
+
+        // Profit & Financial Health Cards
+        const pr = data.profit || {};
+        const profitWrap = document.getElementById('profitSummaryCards');
+        if (profitWrap) {
+            profitWrap.innerHTML = [
+                renderKpiCard('Gross Revenue', pr.gross_revenue || 0, salesTotalCount, 100, 'kpi-charcoal'),
+                renderKpiCard('Cost of Goods', pr.total_cogs || 0, salesTotalCount, pr.gross_revenue > 0 ? Math.round((pr.total_cogs / pr.gross_revenue) * 100) : 0, 'kpi-amber'),
+                renderKpiCard('Net Profit', pr.net_profit || 0, `${pr.profit_margin_pct || 0}% margin`, Math.max(0, Math.min(100, Math.round(pr.profit_margin_pct || 0))), 'kpi-green'),
+                renderKpiCard('Pending COD', pr.cod_pending_amount || 0, 'With courier', pr.cod_pending_amount > 0 ? 100 : 0, 'kpi-orange'),
+            ].join('');
+        }
+        const lowBadge = document.getElementById('dashLowStockBadge');
+        if (lowBadge) {
+            const lc = Number(pr.low_stock_count || 0);
+            lowBadge.textContent = `⚠ ${lc} Low Stock`;
+            lowBadge.classList.toggle('hidden', lc <= 0);
+        }
+        const codBadge = document.getElementById('dashCodPendingBadge');
+        if (codBadge) {
+            const cp = Number(pr.cod_pending_amount || 0);
+            codBadge.textContent = `COD Pending: Rs. ${formatMoney(cp)}`;
+            codBadge.classList.toggle('hidden', cp <= 0);
+        }
+
+        renderTrendChart(data.trend || []);
+        renderDistList('dashSourcesList', (data.sources || []).map(x => ({
+            label: x.source_channel.toUpperCase(),
+            right: `${pct(x.order_count, totalOrders)}% (${x.order_count})`,
+            pct: pct(x.order_count, totalOrders),
+        })), 'No Source Data Available');
+
+        const maxCity = Math.max(1, ...(data.top_cities || []).map(c => Number(c.order_count)));
+        renderDistList('dashTopCities', (data.top_cities || []).map(c => ({
+            label: c.city_name,
+            right: `${c.order_count} orders`,
+            pct: Math.round((Number(c.order_count) / maxCity) * 100),
+        })), 'No City Data Available');
+
+        const maxCour = Math.max(1, ...(data.couriers || []).map(c => Number(c.total_amount)));
+        renderDistList('dashCourierDist', (data.couriers || []).map(c => ({
+            label: c.courier_name,
+            right: `Rs. ${formatMoney(c.total_amount)} (${c.order_count})`,
+            pct: Math.round((Number(c.total_amount) / maxCour) * 100),
+        })), 'No Distribution Data Available');
+
+        const maxPay = Math.max(1, ...(data.payments || []).map(p => Number(p.total_amount)));
+        renderDistList('dashPaymentDist', (data.payments || []).map(p => ({
+            label: p.payment_method.replace(/_/g, ' ').toUpperCase(),
+            right: `Rs. ${formatMoney(p.total_amount)} (${p.order_count})`,
+            pct: Math.round((Number(p.total_amount) / maxPay) * 100),
+        })), 'No Payment Data Available');
+
+        renderCategoryChart(data.categories || []);
+    } catch (err) {
+        showToast('Failed to load dashboard', 'error');
+    }
+}
+
+function renderKpiCard(title, amount, count, percent, cls) {
+    const r = 19;
+    const c = 2 * Math.PI * r;
+    const offset = c - (percent / 100) * c;
+    return `
+        <div class="kpi-card ${cls}">
+            <div>
+                <div class="kpi-label">${escapeHtml(title)}</div>
+                <div class="kpi-value">Rs. ${formatMoney(amount)}</div>
+                <div class="kpi-count">Total Count : ${count || 0}</div>
+            </div>
+            <div class="kpi-ring">
+                <svg viewBox="0 0 48 48">
+                    <circle cx="24" cy="24" r="${r}" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="4"/>
+                    <circle cx="24" cy="24" r="${r}" fill="none" stroke="#ffffff" stroke-width="4"
+                            stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}" stroke-linecap="round"/>
+                </svg>
+                <span>${percent}%</span>
+            </div>
+        </div>
+    `;
+}
+
+function renderDistList(containerId, items, emptyText) {
+    const el = document.getElementById(containerId);
+    if (!items.length) {
+        el.innerHTML = `<div class="empty-widget">${escapeHtml(emptyText)}</div>`;
+        return;
+    }
+    el.innerHTML = `<div class="dist-list">${items.map(i => `
+        <div>
+            <div class="dist-row-head"><span>${escapeHtml(i.label)}</span><span>${escapeHtml(i.right)}</span></div>
+            <div class="dist-bar-bg"><div class="dist-bar-fill" style="width:${i.pct}%;"></div></div>
+        </div>
+    `).join('')}</div>`;
+}
+
+function renderCategoryChart(categories) {
+    const el = document.getElementById('dashCategoryChart');
+    if (!categories.length) {
+        el.innerHTML = '<div class="empty-widget">No Category Sales Data Available</div>';
+        return;
+    }
+    const maxVal = Math.max(1, ...categories.map(c => Number(c.total_amount)));
+    el.innerHTML = `<div class="cat-bars">${categories.map(c => {
+        const h = Math.max(8, Math.round((Number(c.total_amount) / maxVal) * 110));
+        return `
+            <div class="cat-bar-col">
+                <div class="cat-bar-val">Rs. ${formatMoney(c.total_amount)}</div>
+                <div class="cat-bar-fill" style="height:${h}px;"></div>
+                <div class="cat-bar-lbl" title="${escapeHtml(c.category_name)}">${escapeHtml(c.category_name)}</div>
+            </div>
+        `;
+    }).join('')}</div>`;
+}
+
+function renderTrendChart(trend) {
+    const el = document.getElementById('dashTrendChart');
+    if (!trend.length) {
+        el.innerHTML = '<div class="empty-widget">No Trend Data</div>';
+        return;
+    }
+    const w = 440, h = 150, pad = 20;
+    const maxY = Math.max(1, ...trend.map(t => Math.max(t.total_orders, t.sales_orders)));
+    const stepX = (w - pad * 2) / Math.max(1, trend.length - 1);
+
+    const ptsOrder = trend.map((t, i) => `${(pad + i * stepX).toFixed(1)},${(h - pad - (t.total_orders / maxY) * (h - pad * 2)).toFixed(1)}`).join(' ');
+    const ptsSales = trend.map((t, i) => `${(pad + i * stepX).toFixed(1)},${(h - pad - (t.sales_orders / maxY) * (h - pad * 2)).toFixed(1)}`).join(' ');
+
+    el.innerHTML = `
+        <svg viewBox="0 0 ${w} ${h}" style="width:100%; height:155px;">
+            <line x1="${pad}" y1="${h - pad}" x2="${w - pad}" y2="${h - pad}" stroke="#e5e7eb" stroke-width="1"/>
+            <polyline fill="none" stroke="#ffa800" stroke-width="2.5" points="${ptsOrder}"/>
+            <polyline fill="none" stroke="#ff5a00" stroke-width="2.5" points="${ptsSales}"/>
+            ${trend.map((t, i) => i % 2 === 0 ? `<text x="${(pad + i * stepX).toFixed(1)}" y="${h - 4}" font-size="9" fill="#64748b" text-anchor="middle">${escapeHtml(t.day)}</text>` : '').join('')}
+        </svg>
+    `;
+}
+
+// --- Orders Dashboard ---
+function bindOrdersEvents() {
+    const urlStatus = new URLSearchParams(window.location.search).get('status');
+    if (urlStatus) {
+        document.getElementById('filterStatus').value = urlStatus;
+    }
+
+    document.getElementById('filterStatus').addEventListener('change', loadOrders);
+    document.getElementById('filterChannel').addEventListener('change', loadOrders);
+    document.getElementById('orderFilterBy').addEventListener('change', loadOrders);
+    document.getElementById('orderPageSize').addEventListener('change', loadOrders);
+    document.getElementById('filterSearch').addEventListener('input', debounce(loadOrders, 300));
+    const btnQuick = document.getElementById('btnQuickActions');
+    if (btnQuick) btnQuick.addEventListener('click', runBulkQuickAction);
+    const selectAll = document.getElementById('selectAllOrders');
+    if (selectAll) {
+        selectAll.addEventListener('change', e => {
+            document.querySelectorAll('.order-row-check').forEach(cb => { cb.checked = e.target.checked; });
+        });
+    }
+    const btnReset = document.getElementById('btnResetOrderFilters');
+    if (btnReset) {
+        btnReset.addEventListener('click', () => {
+            document.getElementById('orderFilterBy').value = 'all';
+            document.getElementById('filterSearch').value = '';
+            document.getElementById('filterStatus').value = '';
+            loadOrders();
+        });
+    }
+}
+
+async function loadOrders() {
+    const params = new URLSearchParams();
+    const status = document.getElementById('filterStatus').value;
+    const channel = document.getElementById('filterChannel').value;
+    const filterBy = document.getElementById('orderFilterBy').value;
+    const pageSize = document.getElementById('orderPageSize').value;
+    const q = document.getElementById('filterSearch').value.trim();
+
+    if (status) params.set('status', status);
+    if (channel) params.set('channel', channel);
+    if (filterBy) params.set('filter_by', filterBy);
+    if (pageSize) params.set('page_size', pageSize);
+    if (q) params.set('q', q);
+
+    try {
+        const res = await fetch(`api/orders.php?${params.toString()}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        document.getElementById('statTotal').textContent = data.stats.total_orders || 0;
+        document.getElementById('statWin').textContent = data.stats.win_orders || 0;
+
+        const pendingCount = Number(data.stats.pending_orders || 0);
+        const badge = document.getElementById('topbarPendingBadge');
+        if (badge) {
+            badge.textContent = pendingCount;
+            badge.classList.toggle('hidden', pendingCount <= 0);
+        }
+
+        const tbody = document.getElementById('ordersTableBody');
+        if (!data.orders.length) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center muted" style="padding:36px;"><strong>No Results Found</strong><br>Try a different search or click + Add New Order.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = data.orders.map(o => `
+            <tr>
+                <td>
+                    <div class="order-date-col">
+                        <span class="order-date-main">${escapeHtml(String(o.created_at).slice(0, 10))}</span>
+                        <span class="order-date-time">${escapeHtml(String(o.created_at).slice(11, 16))}</span>
+                    </div>
+                </td>
+                <td>
+                    <span class="order-code-badge">${escapeHtml(o.order_number)}</span>
+                </td>
+                <td>
+                    <div class="cust-info-cell">
+                        <span class="cust-name-main">${escapeHtml(o.customer_name)}</span>
+                        ${Number(o.rto_count) > 0 ? `<span class="rto-tag">RTO: ${o.rto_count}</span>` : ''}
+                    </div>
+                    <div class="cust-meta-sub">
+                        <span>&#128222; ${escapeHtml(o.customer_phone)}</span>
+                        ${o.city_name ? ` &bull; <span class="muted">${escapeHtml(o.city_name)}</span>` : ''}
+                    </div>
+                </td>
+                <td style="text-align:right;">
+                    <strong class="order-amount-text">Rs. ${formatMoney(o.total_amount)}</strong>
+                </td>
+                <td style="text-align:center;">
+                    ${canDo('update_order_status') ? `
+                    <select class="status-badge-select status-${o.status}"
+                            onchange="updateOrderStatus(${o.id}, this.value)">
+                        ${STATUS_OPTIONS.map(s => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s.replace(/_/g, ' ')}</option>`).join('')}
+                    </select>` : `<span class="status-pill status-${o.status}">${escapeHtml(String(o.status || '').replace(/_/g, ' '))}</span>`}
+                </td>
+                <td style="text-align:center;">
+                    <div class="table-action-group">
+                        <button type="button" class="btn btn-view-pill btn-action-icon-only" onclick="viewOrder(${o.id})" title="View Complete Order Details">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                        </button>
+                        ${canDo('edit_order') && ['pending', 'confirmed', 'packing', 'ready_to_dispatch'].includes(o.status) ? `
+                        <a href="add-order.php?edit=${o.id}" class="btn btn-edit-pill btn-action-icon-only" title="Edit Order">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                        </a>` : ''}
+                        <a href="print-label.php?id=${o.id}" target="_blank" class="btn btn-label-pill btn-action-icon-only" title="Print 4x6 Shipping Label">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"></polyline><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"></path><rect x="6" y="14" width="12" height="8"></rect></svg>
+                        </a>
+                    </div>
+                </td>
+            </tr>
+        `).join('');
+    } catch (err) {
+        showToast('Error loading orders', 'error');
+    }
+}
+
+async function runBulkQuickAction() {
+    const newStatus = document.getElementById('bulkStatusSelect').value;
+    const ids = Array.from(document.querySelectorAll('.order-row-check:checked')).map(cb => parseInt(cb.value, 10));
+    if (!ids.length) {
+        showToast('Select at least one order first', 'error');
+        return;
+    }
+    if (!newStatus) {
+        showToast('Select a bulk status first', 'error');
+        return;
+    }
+
+    try {
+        const res = await fetch('api/orders.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ order_ids: ids, status: newStatus, remark: 'Bulk Quick Action' }),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        showToast(`Updated ${data.updated_count} order(s) to ${newStatus}`, 'success');
+        document.getElementById('selectAllOrders').checked = false;
+        await loadOrders();
+        await loadMasterData();
+    } catch (err) {
+        showToast(err.message || 'Bulk update failed', 'error');
+    }
+}
+
+async function updateOrderStatus(orderId, newStatus) {
+    try {
+        const res = await fetch('api/orders.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ order_id: orderId, status: newStatus }),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        showToast(`Order status updated to ${newStatus}`, 'success');
+        loadOrders();
+        loadMasterData(); // refresh available stock
+    } catch (err) {
+        showToast(err.message || 'Status update failed', 'error');
+        loadOrders();
+    }
+}
+
+async function viewOrder(orderId) {
+    try {
+        const res = await fetch(`api/orders.php?id=${orderId}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        const o = data.data;
+        const phoneClean = String(o.customer_phone || '').replace(/[^0-9]/g, '');
+        const waPhone = phoneClean.startsWith('0') ? '94' + phoneClean.slice(1) : phoneClean;
+        const waLink = phoneClean ? `https://wa.me/${waPhone}` : '#';
+
+        // Customer initials
+        const nameParts = String(o.customer_name || 'Customer').trim().split(/\s+/);
+        const initials = nameParts.length >= 2 
+            ? (nameParts[0][0] + nameParts[1][0]).toUpperCase() 
+            : (nameParts[0][0] || 'C').toUpperCase();
+
+        const itemCount = (o.items || []).reduce((sum, i) => sum + Number(i.quantity || 1), 0);
+        const weightKg = ((Number(o.total_weight_grams) || 0) / 1000).toFixed(3);
+
+        document.getElementById('modalOrderTitle').innerHTML = `
+            <div class="modal-title-main">
+                <span class="view-order-pill">ORDER</span>
+                <span class="view-order-num">#${escapeHtml(o.order_number)}</span>
+                <span class="status-pill status-${o.status}">${escapeHtml(o.status.replace(/_/g, ' '))}</span>
+            </div>
+        `;
+        const subTitleEl = document.getElementById('modalOrderSubtitle');
+        if (subTitleEl) {
+            subTitleEl.innerHTML = `
+                <div class="modal-sub-details">
+                    <span>&#128197; Placed: <strong>${escapeHtml(o.created_at)}</strong></span>
+                    <span class="sub-sep">&bull;</span>
+                    <span>Channel: <span class="channel-badge channel-${o.source_channel}">${escapeHtml(o.source_channel)}</span></span>
+                </div>
+            `;
+        }
+
+        document.getElementById('modalOrderBody').innerHTML = `
+            <div class="order-view-container">
+                <!-- 1. Top Executive Metric Strip (4 at-a-glance KPI cards) -->
+                <div class="view-kpi-strip">
+                    <div class="view-kpi-card kpi-total">
+                        <div class="kpi-icon-wrap">&#128176;</div>
+                        <div class="kpi-content">
+                            <span class="kpi-label">TOTAL PAYABLE</span>
+                            <strong class="kpi-value">Rs. ${formatMoney(o.total_amount)}</strong>
+                        </div>
+                    </div>
+                    <div class="view-kpi-card">
+                        <div class="kpi-icon-wrap">&#128179;</div>
+                        <div class="kpi-content">
+                            <span class="kpi-label">PAYMENT METHOD</span>
+                            <strong class="kpi-value text-uppercase">${escapeHtml(o.payment_method || 'COD')}</strong>
+                            <span class="kpi-sub-pill ${o.payment_method === 'cod' ? 'sub-cod' : 'sub-paid'}">
+                                ${o.payment_method === 'cod' ? 'Cash on Delivery' : 'Prepaid'}
+                            </span>
+                        </div>
+                    </div>
+                    <div class="view-kpi-card">
+                        <div class="kpi-icon-wrap">&#128666;</div>
+                        <div class="kpi-content">
+                            <span class="kpi-label">COURIER PARTNER</span>
+                            <strong class="kpi-value">${escapeHtml(o.courier_name || 'Unassigned')}</strong>
+                            <span class="kpi-sub-pill">${o.tracking_number ? escapeHtml(o.tracking_number) : 'Pending Dispatch'}</span>
+                        </div>
+                    </div>
+                    <div class="view-kpi-card">
+                        <div class="kpi-icon-wrap">&#128230;</div>
+                        <div class="kpi-content">
+                            <span class="kpi-label">PARCEL PACKAGE</span>
+                            <strong class="kpi-value">${itemCount} ${itemCount === 1 ? 'Item' : 'Items'}</strong>
+                            <span class="kpi-sub-pill">${weightKg} kg</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 2. Two Balanced Core Cards (Recipient & Fulfillment) -->
+                <div class="order-view-grid">
+                    <!-- Recipient Information Card -->
+                    <div class="order-view-card recipient-card">
+                        <div class="view-card-head">
+                            <div class="view-card-head-title">
+                                <span class="head-icon">&#128100;</span>
+                                <strong>Customer &amp; Shipping Destination</strong>
+                            </div>
+                            ${Number(o.rto_count) > 0 
+                                ? `<span class="badge-rto-risk" title="Customer has returned orders">&#9888; ${o.rto_count} Returns (RTO Risk)</span>` 
+                                : `<span class="badge-rto-clean" title="Good delivery history">&#10003; Safe Customer (0 RTO)</span>`}
+                        </div>
+                        <div class="view-card-body">
+                            <div class="customer-hero-row">
+                                <div class="customer-avatar-badge">${initials}</div>
+                                <div class="customer-hero-details">
+                                    <h4 class="cust-hero-name">${escapeHtml(o.customer_name)}</h4>
+                                    <div class="cust-phone-actions">
+                                        <a href="tel:${escapeHtml(o.customer_phone)}" class="btn-phone-link" title="Click to call">
+                                            <span>&#128222;</span>
+                                            <strong>${escapeHtml(o.customer_phone)}</strong>
+                                        </a>
+                                        ${phoneClean ? `
+                                            <a href="${waLink}" target="_blank" class="btn-wa-action" title="Open WhatsApp chat">
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.007c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.275.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.043.073.043.42-.101.825z"/></svg>
+                                                <span>WhatsApp</span>
+                                            </a>
+                                        ` : ''}
+                                    </div>
+                                    ${o.customer_alt_phone ? `<div class="cust-alt-phone"><span class="muted">Alt Phone:</span> ${escapeHtml(o.customer_alt_phone)}</div>` : ''}
+                                </div>
+                            </div>
+
+                            <div class="address-highlight-box">
+                                <div class="address-city-bar">
+                                    <span class="city-icon">&#128205;</span>
+                                    <strong>${escapeHtml(o.city_name || 'City not specified')}</strong>
+                                </div>
+                                <p class="address-text">${escapeHtml(o.shipping_address || 'No address provided')}</p>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Fulfillment & Order Control Card -->
+                    <div class="order-view-card fulfillment-card">
+                        <div class="view-card-head">
+                            <div class="view-card-head-title">
+                                <span class="head-icon">&#128203;</span>
+                                <strong>Logistics &amp; Status Controls</strong>
+                            </div>
+                            <span class="channel-dot-badge dot-${o.source_channel || 'default'}">${escapeHtml(o.source_channel || 'Direct')}</span>
+                        </div>
+                        <div class="view-card-body">
+                            <div class="control-status-box">
+                                <label class="status-box-label">Current Status &amp; Quick Update:</label>
+                                <div class="status-quick-row">
+                                    <select class="input status-select-highlight status-${o.status}" onchange="updateOrderStatusModal(${o.id}, this.value)">
+                                        ${STATUS_OPTIONS.map(s => `<option value="${s}" ${o.status === s ? 'selected' : ''}>${s.replace(/_/g, ' ').toUpperCase()}</option>`).join('')}
+                                    </select>
+                                    <span class="status-hint-text">&#8635; Auto-saves instantly</span>
+                                </div>
+                            </div>
+
+                            <div class="logistics-detail-grid">
+                                <div class="logistics-item">
+                                    <span class="log-label">Assigned Courier</span>
+                                    <strong class="log-val courier-pill-bold">${escapeHtml(o.courier_name || 'Not Assigned')}</strong>
+                                </div>
+                                <div class="logistics-item">
+                                    <span class="log-label">Payment Type</span>
+                                    <strong class="log-val text-uppercase">${escapeHtml(o.payment_method || 'COD')}</strong>
+                                </div>
+                                <div class="logistics-item" style="grid-column:1 / -1;">
+                                    <span class="log-label">Tracking / Waybill Number ${o.courier_tracking_status ? `<span class="courier-sync-pill">${escapeHtml(o.courier_tracking_status)}</span>` : ''}</span>
+                                    <div class="tracking-action-row">
+                                        <input type="text" id="modalTrackingInput" class="input" value="${escapeHtml(o.tracking_number || '')}" placeholder="Enter AWB or Auto-Generate via API...">
+                                        <button type="button" class="btn btn-secondary btn-sm" onclick="saveOrderTracking(${o.id})">Save</button>
+                                        <button type="button" class="btn btn-primary btn-sm" onclick="autoCreateWaybill(${o.id})" title="Create Waybill via Courier API">&#9889; Waybill</button>
+                                        ${o.tracking_number ? `<button type="button" class="btn btn-outline-primary btn-sm" onclick="syncCourierStatus(${o.id})" title="Sync delivery status from courier">&#8635; Sync</button>` : ''}
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 3. Notes & Special Remarks (if present) -->
+                ${o.notes ? `
+                <div class="order-notes-banner">
+                    <span class="notes-icon">&#128221;</span>
+                    <div class="notes-body">
+                        <strong>Order Remark &amp; Delivery Instructions:</strong>
+                        <p>${escapeHtml(o.notes)}</p>
+                    </div>
+                </div>` : ''}
+
+                <!-- 4. Products Table (Clean & Distinct) -->
+                <div class="view-products-card">
+                    <div class="products-card-head">
+                        <div class="prod-head-left">
+                            <span class="head-icon">&#128722;</span>
+                            <strong>Ordered Products</strong>
+                            <span class="prod-count-pill">${(o.items || []).length} SKU</span>
+                        </div>
+                        <span class="prod-head-hint">Package Weight: <strong>${weightKg} kg</strong></span>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="data-table view-products-table">
+                            <thead>
+                                <tr>
+                                    <th>PRODUCT DETAILS</th>
+                                    <th style="width:130px; text-align:right;">UNIT PRICE</th>
+                                    <th style="width:100px; text-align:center;">QUANTITY</th>
+                                    <th style="width:140px; text-align:right;">LINE TOTAL</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${(o.items || []).map(i => `
+                                    <tr>
+                                        <td>
+                                            <div class="prod-title-wrap">
+                                                <div class="prod-box-icon">&#128230;</div>
+                                                <div>
+                                                    <strong class="v-prod-name">${escapeHtml(i.product_name)}</strong>
+                                                    <div class="v-prod-sku">SKU: <code>${escapeHtml(i.sku || 'N/A')}</code></div>
+                                                </div>
+                                            </div>
+                                        </td>
+                                        <td style="text-align:right; font-weight:600; color:#334155;">Rs. ${formatMoney(i.unit_price)}</td>
+                                        <td style="text-align:center;">
+                                            <span class="qty-pill">&times; ${i.quantity}</span>
+                                        </td>
+                                        <td style="text-align:right; font-weight:800; color:var(--primary); font-size:14.5px;">Rs. ${formatMoney(i.line_total)}</td>
+                                    </tr>
+                                `).join('')}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <!-- 5. Financial Receipt Summary -->
+                <div class="view-receipt-layout">
+                    <div class="receipt-card">
+                        <div class="receipt-header">Payment &amp; Cost Breakdown</div>
+                        <div class="receipt-row">
+                            <span class="rc-label">Products Subtotal:</span>
+                            <strong class="rc-val">Rs. ${formatMoney(o.subtotal)}</strong>
+                        </div>
+                        <div class="receipt-row">
+                            <span class="rc-label">Delivery Fee:</span>
+                            <span class="rc-val">+ Rs. ${formatMoney(o.delivery_fee)}</span>
+                        </div>
+                        ${Number(o.discount) > 0 ? `
+                        <div class="receipt-row discount-row">
+                            <span class="rc-label">Special Discount:</span>
+                            <span class="rc-val text-danger">- Rs. ${formatMoney(o.discount)}</span>
+                        </div>` : ''}
+                        <div class="receipt-divider"></div>
+                        <div class="receipt-row total-highlight-row">
+                            <span class="rc-total-label">Total Payable:</span>
+                            <strong class="rc-total-amount">Rs. ${formatMoney(o.total_amount)}</strong>
+                        </div>
+                        <div class="receipt-sub-footer">
+                            <span>Settlement: <strong>${o.payment_method === 'cod' ? 'Collect on Delivery' : 'Prepaid'}</strong></span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 6. Status History Timeline -->
+                ${o.history && o.history.length ? `
+                <div class="view-timeline-card">
+                    <div class="timeline-card-head">
+                        <span class="head-icon">&#9200;</span>
+                        <strong>Order Activity &amp; Status Timeline</strong>
+                    </div>
+                    <div class="timeline-flow">
+                        ${o.history.map(h => `
+                            <div class="timeline-node">
+                                <div class="node-marker"></div>
+                                <div class="node-body">
+                                    <div class="node-header">
+                                        <span class="status-badge-mini status-${h.new_status}">${escapeHtml(h.new_status ? h.new_status.replace(/_/g, ' ') : 'Updated')}</span>
+                                        <span class="node-date">${escapeHtml(h.changed_at)}</span>
+                                    </div>
+                                    ${h.remark ? `<div class="node-desc">${escapeHtml(h.remark)}</div>` : ''}
+                                </div>
+                            </div>
+                        `).join('')}
+                    </div>
+                </div>` : ''}
+
+                <!-- 7. Bottom Modal Actions -->
+                <div class="view-modal-footer">
+                    <div style="display:flex; gap:8px; flex-wrap:wrap;">
+                        <a href="print-label.php?id=${o.id}" target="_blank" class="btn btn-primary btn-sm">
+                            &#127991; 4&times;6 Label
+                        </a>
+                        <a href="print-invoice.php?id=${o.id}" target="_blank" class="btn btn-outline-primary btn-sm">
+                            &#128424; Invoice PDF
+                        </a>
+                        ${canDo('edit_order') && ['pending', 'confirmed', 'packing', 'ready_to_dispatch'].includes(o.status) ? `
+                        <a href="add-order.php?edit=${o.id}" class="btn btn-secondary btn-sm">
+                            &#9998; Edit Order
+                        </a>` : ''}
+                        ${canDo('manage_payments') ? `
+                        <a href="cod-reconciliation.php?order_id=${o.id}" class="btn btn-outline-primary btn-sm">
+                            &#128179; Record Payment / Slip
+                        </a>` : ''}
+                        ${canDo('manage_returns') && ['dispatched', 'delivered', 'returned'].includes(o.status) ? `
+                        <a href="returns.php?order_id=${o.id}" class="btn btn-delete-pill-lg" style="padding:5px 11px; font-size:12px;">
+                            &#8617; Process Return / RTO
+                        </a>` : ''}
+                    </div>
+                    <button type="button" class="btn btn-secondary" onclick="closeModal()">Close</button>
+                </div>
+            </div>
+        `;
+        document.getElementById('orderModal').classList.remove('hidden');
+    } catch (err) {
+        showToast('Failed to load order details', 'error');
+    }
+}
+
+async function saveOrderTracking(orderId) {
+    const inp = document.getElementById('modalTrackingInput');
+    if (!inp) return;
+    try {
+        const res = await fetch('api/courier_dispatch.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'save_tracking', order_id: orderId, tracking_number: inp.value.trim() }),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        showToast(data.message || 'Tracking number saved', 'success');
+        if (document.getElementById('ordersTableBody')) loadOrders();
+        viewOrder(orderId);
+    } catch (err) {
+        showToast(err.message || 'Failed to save tracking number', 'error');
+    }
+}
+
+async function autoCreateWaybill(orderId) {
+    try {
+        const res = await fetch('api/courier_dispatch.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'create_waybill', order_id: orderId }),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        showToast(data.message || 'Waybill created!', 'success');
+        if (document.getElementById('ordersTableBody')) loadOrders();
+        viewOrder(orderId);
+    } catch (err) {
+        showToast(err.message || 'Failed to create waybill', 'error');
+    }
+}
+
+async function syncCourierStatus(orderId) {
+    try {
+        const res = await fetch('api/courier_dispatch.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'sync_status', order_id: orderId }),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        showToast(data.message || 'Courier status synced', 'success');
+        if (document.getElementById('ordersTableBody')) loadOrders();
+        viewOrder(orderId);
+    } catch (err) {
+        showToast(err.message || 'Failed to sync status', 'error');
+    }
+}
+
+function printOrderModal() {
+    window.print();
+}
+
+async function updateOrderStatusModal(orderId, newStatus) {
+    await updateOrderStatus(orderId, newStatus);
+    viewOrder(orderId);
+}
+
+function closeModal() {
+    document.getElementById('orderModal').classList.add('hidden');
+}
+
+// --- Add New Order Form ---
+function bindQuickOrderEvents() {
+    resetOrderDefaults();
+
+    document.getElementById('btnToggleSmartPaste').addEventListener('click', () => {
+        document.getElementById('smartPasteBox').classList.toggle('hidden');
+    });
+    document.getElementById('btnApplySmartPaste').addEventListener('click', applySmartPaste);
+    document.getElementById('btnClearOrderTop').addEventListener('click', clearOrderForm);
+
+    document.getElementById('orderCustomerId').addEventListener('change', onOrderCustomerChange);
+    document.getElementById('btnLookupPhone').addEventListener('click', lookupInlineCustomerByPhone);
+    document.getElementById('custPhoneInput').addEventListener('blur', () => {
+        if (document.getElementById('custPhoneInput').value.trim().length >= 9 && !document.getElementById('orderCustomerId').value) {
+            lookupInlineCustomerByPhone();
+        }
+    });
+    document.getElementById('btnInlineAddCustomer').addEventListener('click', () => openCustomerDrawer(null, 'add'));
+    document.getElementById('orderProductPicker').addEventListener('change', onProductPicked);
+
+    bindPillGroup('sourcePillGroup', 'sourceChannel');
+    bindPillGroup('paymentPillGroup', 'paymentMethod', calculateOrderRates);
+
+    initCityCombobox();
+    document.getElementById('manualWeightToggle').addEventListener('change', e => {
+        const inp = document.getElementById('orderWeightKg');
+        inp.readOnly = !e.target.checked;
+        if (!e.target.checked) updateOrderSummary();
+        calculateOrderRates();
+    });
+    document.getElementById('orderWeightKg').addEventListener('input', calculateOrderRates);
+    document.getElementById('orderDeliveryFee').addEventListener('input', updateOrderSummary);
+    document.getElementById('orderDiscount').addEventListener('input', updateOrderSummary);
+    document.getElementById('payAmount').addEventListener('input', updateOrderSummary);
+
+    document.getElementById('autoGenProdDesc').addEventListener('change', syncAutoDescription);
+    document.getElementById('orderDescription').addEventListener('input', e => {
+        document.getElementById('orderDescCount').textContent = e.target.value.length;
+    });
+    document.getElementById('orderRemark').addEventListener('input', e => {
+        document.getElementById('orderRemarkCount').textContent = e.target.value.length;
+    });
+    document.querySelectorAll('.remark-pill').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const el = document.getElementById('orderRemark');
+            const tag = btn.dataset.tag;
+            const current = el.value.trim();
+            if (!current.includes(tag)) {
+                const next = current ? `${current}, ${tag}` : tag;
+                el.value = next.slice(0, 50);
+                document.getElementById('orderRemarkCount').textContent = el.value.length;
+            }
+        });
+    });
+
+    document.getElementById('addPaymentHeader').addEventListener('click', () => {
+        const body = document.getElementById('addPaymentBody');
+        const header = document.getElementById('addPaymentHeader');
+        body.classList.toggle('hidden');
+        if (header) header.classList.toggle('collapsed', body.classList.contains('hidden'));
+    });
+
+    document.getElementById('btnClearOrder').addEventListener('click', () => {
+        const editId = parseInt(document.getElementById('editOrderId')?.value || '0', 10);
+        if (editId > 0) {
+            window.location.href = 'orders.php';
+        } else {
+            clearOrderForm();
+        }
+    });
+    document.getElementById('btnSaveAsSale').addEventListener('click', () => submitQuickOrder(null, 'confirmed'));
+    document.getElementById('quickOrderForm').addEventListener('submit', e => submitQuickOrder(e, 'pending'));
+
+    const editOrderId = parseInt(document.getElementById('editOrderId')?.value || '0', 10);
+    if (editOrderId > 0) {
+        loadOrderForEdit(editOrderId);
+    }
+}
+
+async function loadOrderForEdit(orderId) {
+    try {
+        const res = await fetch(`api/orders.php?id=${orderId}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Order not found');
+        const o = data.data;
+
+        const editable = ['pending', 'confirmed', 'packing', 'ready_to_dispatch'];
+        if (!editable.includes(o.status)) {
+            showToast(`Order #${o.order_number} cannot be edited (Status: ${o.status})`, 'error');
+            setTimeout(() => { window.location.href = 'orders.php'; }, 1200);
+            return;
+        }
+
+        const pageTitleEl = document.getElementById('pageTitle');
+        if (pageTitleEl) pageTitleEl.textContent = `Edit Order #${o.order_number}`;
+        const bcEl = document.getElementById('orderFormBreadcrumbCurrent');
+        if (bcEl) bcEl.textContent = `Edit #${o.order_number}`;
+        const subEl = document.getElementById('orderFormSubtitle');
+        if (subEl) subEl.textContent = `Editing order placed on ${o.created_at} (Status: ${o.status.replace(/_/g, ' ')}). Stock reservations adjust automatically.`;
+
+        document.getElementById('btnSaveAsSale').classList.add('hidden');
+        document.getElementById('btnSubmitOrder').textContent = 'Update Order ✓';
+        document.getElementById('btnClearOrder').textContent = 'Cancel';
+
+        document.getElementById('custPhoneInput').value = o.customer_phone || '';
+        document.getElementById('custNameInput').value = o.customer_name || '';
+        document.getElementById('shippingAddress').value = o.shipping_address || '';
+        if (o.customer_id) document.getElementById('orderCustomerId').value = o.customer_id;
+        setCityComboboxValue('cityId', o.city_id);
+
+        state.orderItems = (o.items || []).map(i => ({
+            product_id: Number(i.product_id),
+            name: i.product_name,
+            sku: i.sku || '',
+            selling_price: parseFloat(i.unit_price),
+            weight_grams: Number(i.unit_weight_grams || 0),
+            quantity: Number(i.quantity || 1),
+        }));
+        renderOrderItemsTable();
+
+        // Channel & payment pills
+        document.getElementById('sourceChannel').value = o.source_channel || 'whatsapp';
+        document.querySelectorAll('#sourcePillGroup .seg-pill').forEach(b => b.classList.toggle('active', b.dataset.val === o.source_channel));
+
+        document.getElementById('paymentMethod').value = o.payment_method || 'cod';
+        document.querySelectorAll('#paymentPillGroup .seg-pill').forEach(b => b.classList.toggle('active', b.dataset.val === o.payment_method));
+
+        if (o.created_by) document.getElementById('orderAssignee').value = o.created_by;
+        if (o.courier_id) document.getElementById('orderCourierId').value = o.courier_id;
+        document.getElementById('orderDiscount').value = parseFloat(o.discount || 0);
+        document.getElementById('orderDeliveryFee').value = parseFloat(o.delivery_fee || 0);
+
+        const autoDescCb = document.getElementById('autoGenProdDesc');
+        if (autoDescCb) autoDescCb.checked = false;
+        const descEl = document.getElementById('orderDescription');
+        if (descEl) {
+            descEl.value = o.notes || '';
+            document.getElementById('orderDescCount').textContent = descEl.value.length;
+        }
+
+        const savedFee = parseFloat(o.delivery_fee || 0);
+        await calculateOrderRates();
+        if (savedFee > 0) {
+            document.getElementById('orderDeliveryFee').value = savedFee;
+            updateOrderSummary();
+        }
+    } catch (err) {
+        showToast(err.message || 'Failed to load order for editing', 'error');
+    }
+}
+
+function bindPillGroup(groupId, hiddenInputId, onChange = null) {
+    const group = document.getElementById(groupId);
+    const hidden = document.getElementById(hiddenInputId);
+    if (!group || !hidden) return;
+    group.querySelectorAll('.seg-pill').forEach(btn => {
+        btn.addEventListener('click', () => {
+            group.querySelectorAll('.seg-pill').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            hidden.value = btn.dataset.val;
+            if (onChange) onChange();
+        });
+    });
+}
+
+function applySmartPaste() {
+    const raw = document.getElementById('smartPasteText').value.trim();
+    if (!raw) {
+        showToast('Paste a customer message first', 'error');
+        return;
+    }
+
+    // Extract Sri Lankan phone number
+    const phoneMatch = raw.match(/(?:\+94|0)?\s*7\d[\s-]?\d{3}[\s-]?\d{4}/);
+    let phone = '';
+    if (phoneMatch) {
+        phone = phoneMatch[0].replace(/[\s-]/g, '');
+        if (phone.startsWith('+94')) phone = '0' + phone.slice(3);
+        else if (phone.length === 9 && phone.startsWith('7')) phone = '0' + phone;
+        document.getElementById('custPhoneInput').value = phone;
+    }
+
+    // Split remaining parts by newline or comma
+    const cleaned = phoneMatch ? raw.replace(phoneMatch[0], '') : raw;
+    const parts = cleaned.split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+    if (parts.length > 0 && !document.getElementById('custNameInput').value.trim()) {
+        document.getElementById('custNameInput').value = parts[0];
+    }
+    if (parts.length > 1) {
+        document.getElementById('shippingAddress').value = parts.slice(1).join(', ');
+    }
+
+    // Auto-detect city from seeded cities list
+    const lowerRaw = raw.toLowerCase();
+    const matchedCity = state.cities.find(c => lowerRaw.includes(c.name.toLowerCase().split(' - ')[0]));
+    if (matchedCity) {
+        setCityComboboxValue('cityId', matchedCity.id);
+    }
+
+    if (phone) lookupInlineCustomerByPhone(true);
+    calculateOrderRates();
+    showToast('Smart Paste applied!', 'success');
+}
+
+async function lookupInlineCustomerByPhone(silentNotFound = false) {
+    const phone = document.getElementById('custPhoneInput').value.trim();
+    if (!phone) return;
+
+    const foundPill = document.getElementById('customerFoundPill');
+    const warnEl = document.getElementById('rtoWarning');
+    foundPill.classList.add('hidden');
+    warnEl.classList.add('hidden');
+
+    try {
+        const res = await fetch(`api/master_data.php?phone=${encodeURIComponent(phone)}`);
+        const data = await res.json();
+        if (data.customer) {
+            fillCustomerFields(data.customer);
+            const matchedOpt = state.customers.find(c => Number(c.id) === Number(data.customer.id));
+            if (matchedOpt) document.getElementById('orderCustomerId').value = matchedOpt.id;
+            foundPill.textContent = `Existing Customer Loaded: ${data.customer.name} (${data.customer.phone})`;
+            foundPill.classList.remove('hidden');
+        } else if (!silentNotFound) {
+            showToast('New customer — fill name & address to auto-save on order');
+        }
+    } catch (err) {
+        if (!silentNotFound) showToast('Lookup failed', 'error');
+    }
+}
+
+function resetOrderDefaults() {
+    document.getElementById('orderDateDisplay').value = new Date().toLocaleString('en-GB', {
+        day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: true
+    });
+    document.getElementById('payDate').value = new Date().toISOString().slice(0, 10);
+    document.getElementById('payRefId').value = 'PAY-' + Math.random().toString(36).substring(2, 10).toUpperCase();
+}
+
+function syncAutoDescription() {
+    const cb = document.getElementById('autoGenProdDesc');
+    const descEl = document.getElementById('orderDescription');
+    if (cb.checked) {
+        const text = state.orderItems.map(i => `${i.quantity}x ${i.name}`).join(', ').slice(0, 500);
+        descEl.value = text;
+        document.getElementById('orderDescCount').textContent = text.length;
+    }
+}
+
+function clearOrderForm() {
+    document.getElementById('quickOrderForm').reset();
+    state.orderItems = [];
+    setCityComboboxValue('cityId', '');
+    document.getElementById('orderCourierId').value = '';
+    document.querySelectorAll('#sourcePillGroup .seg-pill').forEach(b => b.classList.toggle('active', b.dataset.val === 'whatsapp'));
+    document.querySelectorAll('#paymentPillGroup .seg-pill').forEach(b => b.classList.toggle('active', b.dataset.val === 'cod'));
+    document.getElementById('orderCourierCards').innerHTML = `
+        <div class="empty-courier-hint">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#ff5a00" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="1" y="3" width="15" height="13"></rect><polygon points="16 8 20 8 23 11 23 16 16 16 16 8"></polygon><circle cx="5.5" cy="18.5" r="2.5"></circle><circle cx="18.5" cy="18.5" r="2.5"></circle></svg>
+            <span>Select <strong>Delivery City</strong> &amp; add <strong>Products</strong> to compare live courier rates automatically.</span>
+        </div>`;
+    document.getElementById('customerFoundPill').classList.add('hidden');
+    document.getElementById('rtoWarning').classList.add('hidden');
+    document.getElementById('customerMiniMeta').classList.add('hidden');
+    renderOrderItemsTable();
+    resetOrderDefaults();
+    document.getElementById('orderDescCount').textContent = '0';
+    document.getElementById('orderRemarkCount').textContent = '0';
+    updateOrderSummary();
+}
+
+function fillCustomerFields(cust) {
+    const warnEl = document.getElementById('rtoWarning');
+    const miniMeta = document.getElementById('customerMiniMeta');
+    warnEl.classList.add('hidden');
+
+    document.getElementById('custPhoneInput').value = cust.phone || '';
+    document.getElementById('custNameInput').value = cust.name || '';
+    document.getElementById('shippingAddress').value = cust.address || '';
+
+    document.getElementById('infoRefId').textContent = cust.reference_id || '-';
+    document.getElementById('infoEmail').textContent = cust.email || '-';
+    document.getElementById('infoPhone2').textContent = cust.alt_phone || '-';
+    miniMeta.classList.remove('hidden');
+
+    if (cust.city_id) {
+        setCityComboboxValue('cityId', cust.city_id);
+        calculateOrderRates();
+    }
+    if (Number(cust.rto_count) > 0) {
+        warnEl.textContent = `High RTO Risk: Customer has ${cust.rto_count} previous returned order(s)!`;
+        warnEl.classList.remove('hidden');
+    }
+}
+
+function onOrderCustomerChange() {
+    const custId = parseInt(document.getElementById('orderCustomerId').value, 10);
+    const cust = state.customers.find(c => Number(c.id) === custId);
+    document.getElementById('customerFoundPill').classList.add('hidden');
+
+    if (!cust) {
+        document.getElementById('customerMiniMeta').classList.add('hidden');
+        document.getElementById('rtoWarning').classList.add('hidden');
+        return;
+    }
+    fillCustomerFields(cust);
+}
+
+function quickAddProduct(prodId) {
+    const prod = state.products.find(p => Number(p.id) === Number(prodId));
+    if (!prod) return;
+
+    const existing = state.orderItems.find(i => i.product_id === Number(prodId));
+    if (existing) {
+        existing.quantity += 1;
+    } else {
+        state.orderItems.push({
+            product_id: Number(prodId),
+            name: prod.name,
+            selling_price: parseFloat(prod.selling_price) || 0,
+            weight_grams: parseInt(prod.weight_grams, 10) || 500,
+            quantity: 1,
+        });
+    }
+    renderOrderItemsTable();
+    calculateOrderRates();
+}
+
+function onProductPicked(e) {
+    const prodId = parseInt(e.target.value, 10);
+    e.target.value = '';
+    if (prodId) quickAddProduct(prodId);
+}
+
+function renderOrderItemsTable() {
+    const tbody = document.getElementById('orderItemsTableBody');
+    if (!state.orderItems.length) {
+        tbody.innerHTML = `<tr>
+            <td colspan="5" class="empty-table-cell">
+                <div class="empty-cart-hint">
+                    <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="#94a3b8" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="21" r="1"></circle><circle cx="20" cy="21" r="1"></circle><path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6"></path></svg>
+                    <p>No products added yet</p>
+                    <span>Tap a quick-add chip above or choose from the dropdown</span>
+                </div>
+            </td>
+        </tr>`;
+        updateOrderSummary();
+        return;
+    }
+
+    tbody.innerHTML = state.orderItems.map((item, idx) => `
+        <tr>
+            <td>
+                <div style="font-weight:700; color:#0f172a; font-size:13.5px;">${escapeHtml(item.name)}</div>
+                <div style="font-size:11.5px; color:#64748b;">SKU: ${escapeHtml(item.sku || 'N/A')}</div>
+            </td>
+            <td style="text-align:center;">
+                <div class="qty-stepper">
+                    <button type="button" class="qty-btn" onclick="stepOrderItemQty(${idx}, -1)" title="Decrease quantity">-</button>
+                    <input type="number" class="qty-val" min="1" value="${item.quantity}" onchange="updateOrderItemQty(${idx}, this.value)">
+                    <button type="button" class="qty-btn" onclick="stepOrderItemQty(${idx}, 1)" title="Increase quantity">+</button>
+                </div>
+            </td>
+            <td style="text-align:right; font-weight:600; color:#334155;">Rs. ${formatMoney(item.selling_price)}</td>
+            <td style="text-align:right; font-weight:800; color:var(--primary); font-size:14.5px;">Rs. ${formatMoney(item.selling_price * item.quantity)}</td>
+            <td style="text-align:center;">
+                <button type="button" class="btn-icon-danger" onclick="removeOrderItem(${idx})" title="Remove item">&times;</button>
+            </td>
+        </tr>
+    `).join('');
+    updateOrderSummary();
+}
+
+function stepOrderItemQty(idx, delta) {
+    if (!state.orderItems[idx]) return;
+    const next = Math.max(1, state.orderItems[idx].quantity + delta);
+    state.orderItems[idx].quantity = next;
+    renderOrderItemsTable();
+    calculateOrderRates();
+}
+
+function updateOrderItemQty(idx, val) {
+    const qty = Math.max(1, parseInt(val, 10) || 1);
+    if (state.orderItems[idx]) {
+        state.orderItems[idx].quantity = qty;
+        renderOrderItemsTable();
+        calculateOrderRates();
+    }
+}
+
+function removeOrderItem(idx) {
+    state.orderItems.splice(idx, 1);
+    renderOrderItemsTable();
+    calculateOrderRates();
+}
+
+function getOrderTotals() {
+    let subtotal = 0;
+    let autoWeightGrams = 0;
+    state.orderItems.forEach(i => {
+        subtotal += i.selling_price * i.quantity;
+        autoWeightGrams += i.weight_grams * i.quantity;
+    });
+
+    const isManual = document.getElementById('manualWeightToggle').checked;
+    const totalWeightGrams = isManual
+        ? Math.max(1, Math.round((parseFloat(document.getElementById('orderWeightKg').value) || 0) * 1000))
+        : autoWeightGrams;
+
+    const discount = parseFloat(document.getElementById('orderDiscount').value) || 0;
+    return { subtotal, autoWeightGrams, totalWeightGrams, discount };
+}
+
+function updateOrderSummary() {
+    const { subtotal, autoWeightGrams, discount } = getOrderTotals();
+    if (!document.getElementById('manualWeightToggle').checked) {
+        document.getElementById('orderWeightKg').value = (autoWeightGrams / 1000).toFixed(3);
+    }
+    const delivery = parseFloat(document.getElementById('orderDeliveryFee').value) || 0;
+    const total = Math.max(0, subtotal - discount + delivery);
+    const paid = Math.max(0, parseFloat(document.getElementById('payAmount').value) || 0);
+    const balance = Math.max(0, total - paid);
+
+    document.getElementById('sumSubtotal').textContent = `Rs. ${formatMoney(subtotal)}`;
+    document.getElementById('sumTotal').textContent = `Rs. ${formatMoney(total)}`;
+    document.getElementById('payTotalDisplay').textContent = `Rs ${formatMoney(total)}`;
+    document.getElementById('payPaidDisplay').textContent = `Rs ${formatMoney(paid)}`;
+    document.getElementById('payBalanceDisplay').textContent = `Rs ${formatMoney(balance)}`;
+
+    const codHint = document.getElementById('codBalanceHint');
+    if (codHint) {
+        codHint.textContent = paid > 0 ? `Paid: Rs. ${formatMoney(paid)} · Balance: Rs. ${formatMoney(balance)}` : '';
+    }
+    syncAutoDescription();
+}
+
+async function calculateOrderRates() {
+    updateOrderSummary();
+    const cityId = parseInt(document.getElementById('cityId').value, 10);
+    const { subtotal, totalWeightGrams, discount } = getOrderTotals();
+    const container = document.getElementById('orderCourierCards');
+
+    if (!cityId || totalWeightGrams <= 0) {
+        container.innerHTML = '<div class="muted" style="font-size:12.5px; padding:10px; background:#f8fafc; border-radius:8px; border:1px dashed var(--border);">Select Delivery City &amp; Products to compare couriers automatically.</div>';
+        return;
+    }
+
+    const codAmount = document.getElementById('paymentMethod').value === 'cod'
+        ? Math.max(0, subtotal - discount)
+        : 0;
+
+    try {
+        const res = await fetch(`api/calculate_rate.php?city_id=${cityId}&weight_grams=${totalWeightGrams}&cod_amount=${codAmount}`);
+        const data = await res.json();
+        if (data.status !== 'success' || !data.rates.length) {
+            container.innerHTML = '<div class="muted" style="font-size:12.5px;">No courier rates mapped for this city.</div>';
+            return;
+        }
+
+        const hiddenCour = document.getElementById('orderCourierId');
+        let selectedId = parseInt(hiddenCour.value, 10);
+        if (!selectedId || !data.rates.some(r => r.courier_id === selectedId)) {
+            selectedId = data.rates[0].courier_id;
+            hiddenCour.value = selectedId;
+        }
+        const matched = data.rates.find(r => r.courier_id === selectedId) || data.rates[0];
+        document.getElementById('orderDeliveryFee').value = matched.total_fee;
+
+        container.innerHTML = data.rates.map(r => `
+            <div class="rate-option ${r.courier_id === selectedId ? 'selected' : ''}"
+                 data-courier-id="${r.courier_id}" data-fee="${r.total_fee}">
+                <div class="rate-radio-circle"></div>
+                <div class="rate-details">
+                    <div class="rate-title">
+                        <span>${escapeHtml(r.courier_name)}</span>
+                        ${r.is_cheapest ? '<span class="cheapest-pill">&#9733; CHEAPEST</span>' : ''}
+                    </div>
+                    <div class="rate-meta">${escapeHtml(r.zone_name)} &bull; Base Rs.${formatMoney(r.delivery_fee)}${r.cod_fee > 0 ? ` + COD Rs.${formatMoney(r.cod_fee)}` : ''}</div>
+                </div>
+                <div class="rate-price">Rs. ${formatMoney(r.total_fee)}</div>
+            </div>
+        `).join('');
+
+        container.querySelectorAll('.rate-option').forEach(card => {
+            card.addEventListener('click', () => {
+                hiddenCour.value = card.dataset.courierId;
+                document.getElementById('orderDeliveryFee').value = card.dataset.fee;
+                container.querySelectorAll('.rate-option').forEach(c => c.classList.remove('selected'));
+                card.classList.add('selected');
+                updateOrderSummary();
+            });
+        });
+
+        updateOrderSummary();
+    } catch (err) {
+        container.innerHTML = '';
+    }
+}
+
+async function submitQuickOrder(e, initialStatus = 'pending') {
+    if (e) e.preventDefault();
+    const custPhone = document.getElementById('custPhoneInput').value.trim();
+    const custName = document.getElementById('custNameInput').value.trim();
+    const shippingAddr = document.getElementById('shippingAddress').value.trim();
+    const cityId = parseInt(document.getElementById('cityId').value, 10);
+
+    if (!custPhone || !custName || !shippingAddr || !cityId) {
+        if (custPhone && custName && shippingAddr && !cityId) {
+            const cityInp = document.getElementById('citySearchInput');
+            if (cityInp) cityInp.focus();
+            showToast('Please select a valid Delivery City from the list', 'error');
+        } else {
+            showToast('Please fill Customer Phone, Name, City, and Address', 'error');
+        }
+        return;
+    }
+    if (!state.orderItems.length) {
+        showToast('Please add at least one product', 'error');
+        return;
+    }
+
+    const { totalWeightGrams, discount } = getOrderTotals();
+    const paidAmount = Math.max(0, parseFloat(document.getElementById('payAmount').value) || 0);
+    const desc = document.getElementById('orderDescription').value.trim();
+    const remark = document.getElementById('orderRemark').value.trim();
+    const payNote = document.getElementById('payNote').value.trim();
+    const combinedNotes = [desc, remark, paidAmount > 0 ? `Paid Rs.${paidAmount} (${document.getElementById('payRefId').value}) ${payNote}` : '']
+        .filter(Boolean)
+        .join(' | ');
+
+    const payload = {
+        company_id: 1,
+        initial_status: initialStatus,
+        source_channel: document.getElementById('sourceChannel').value,
+        payment_method: document.getElementById('paymentMethod').value,
+        city_id: cityId,
+        courier_id: document.getElementById('orderCourierId').value || null,
+        delivery_fee: parseFloat(document.getElementById('orderDeliveryFee').value) || 0,
+        paid_amount: paidAmount,
+        manual_weight_grams: document.getElementById('manualWeightToggle').checked ? totalWeightGrams : null,
+        created_by: parseInt(document.getElementById('orderAssignee').value, 10) || null,
+        customer_name: custName,
+        customer_phone: custPhone,
+        shipping_address: shippingAddr,
+        discount: discount,
+        notes: combinedNotes,
+        items: state.orderItems.map(i => ({ product_id: i.product_id, quantity: i.quantity })),
+    };
+
+    const editOrderId = parseInt(document.getElementById('editOrderId')?.value || '0', 10);
+    if (editOrderId > 0) {
+        payload.order_id = editOrderId;
+    }
+
+    try {
+        const endpoint = editOrderId > 0 ? 'api/update_order.php' : 'api/create_order.php';
+        const res = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        showToast(
+            editOrderId > 0
+                ? (data.message || `Order ${data.data.order_number} updated!`)
+                : `Order ${data.data.order_number} saved (${initialStatus})!`,
+            'success'
+        );
+        if (data.data && data.data.warnings && data.data.warnings.length) {
+            data.data.warnings.forEach(w => showToast(w, 'error'));
+        }
+
+        setTimeout(() => { window.location.href = 'orders.php'; }, 700);
+    } catch (err) {
+        showToast(err.message || (editOrderId > 0 ? 'Failed to update order' : 'Failed to create order'), 'error');
+    }
+}
+
+// --- Products Management ---
+function bindProductsEvents() {
+    document.getElementById('prodSearch').addEventListener('input', debounce(() => { state.prodPage = 1; loadProducts(); }, 300));
+    document.getElementById('prodPageSize').addEventListener('change', () => { state.prodPage = 1; loadProducts(); });
+    document.getElementById('btnOpenAddProduct').addEventListener('click', () => openProductDrawer());
+    const btnResetProd = document.getElementById('btnResetProdFilters');
+    if (btnResetProd) {
+        btnResetProd.addEventListener('click', () => {
+            document.getElementById('prodSearch').value = '';
+            state.prodPage = 1;
+            loadProducts();
+        });
+    }
+
+    document.getElementById('prodDescription').addEventListener('input', e => {
+        document.getElementById('descCharCount').textContent = e.target.value.length;
+    });
+
+    document.getElementById('btnAddUnit').addEventListener('click', () => {
+        const custom = prompt('Enter new unit name (e.g. Bottle, Dozen):');
+        if (custom && custom.trim()) {
+            const sel = document.getElementById('prodUnit');
+            const opt = document.createElement('option');
+            opt.value = custom.trim();
+            opt.textContent = custom.trim();
+            sel.appendChild(opt);
+            sel.value = custom.trim();
+        }
+    });
+
+    document.querySelectorAll('#imageUploadGrid .hidden-file').forEach(inp => {
+        inp.addEventListener('change', () => {
+            const file = inp.files[0];
+            const preview = inp.parentElement.querySelector('.slot-preview');
+            if (file) {
+                const reader = new FileReader();
+                reader.onload = ev => { preview.innerHTML = `<img src="${ev.target.result}" alt="Preview">`; };
+                reader.readAsDataURL(file);
+            }
+        });
+    });
+}
+
+async function loadProducts() {
+    const q = document.getElementById('prodSearch').value.trim();
+    const pageSize = document.getElementById('prodPageSize').value;
+    const params = new URLSearchParams({ page: state.prodPage, page_size: pageSize });
+    if (q) params.set('q', q);
+
+    try {
+        const res = await fetch(`api/products.php?${params.toString()}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        if (data.stats) {
+            const totalEl = document.getElementById('prodStatTotal');
+            const unitsEl = document.getElementById('prodStatUnits');
+            if (totalEl) totalEl.textContent = data.stats.total_products || 0;
+            if (unitsEl) unitsEl.textContent = data.stats.total_available_units || 0;
+        }
+
+        const tbody = document.getElementById('productsTableBody');
+        if (!data.products.length) {
+            tbody.innerHTML = '<tr><td colspan="5" class="text-center muted" style="padding:36px;"><strong>No Products Found</strong><br>Try another search or click + Add New Product.</td></tr>';
+        } else {
+            tbody.innerHTML = data.products.map(p => {
+                const thumb = (p.images && p.images.length)
+                    ? `<img class="prod-thumb" src="${escapeHtml(p.images[0])}" alt="">`
+                    : `<div class="prod-thumb">&#128230;</div>`;
+                const globe = Number(p.share_online) === 1 ? `<span class="online-globe" title="Shared Online">&#127760;</span>` : '';
+                const availQty = Number(p.available_qty || 0);
+                const stockCls = availQty <= 0 ? 'stock-out' : (availQty <= 5 ? 'stock-low' : 'stock-ok');
+                return `
+                    <tr>
+                        <td>
+                            <div class="prod-cell">
+                                ${thumb}
+                                <div>
+                                    <div class="prod-name-row">
+                                        <strong>${escapeHtml(p.name)}</strong>${globe}
+                                    </div>
+                                </div>
+                            </div>
+                        </td>
+                        <td>
+                            <span class="brand-tag-pill">${escapeHtml(p.brand_name || 'No Brand')}</span>
+                        </td>
+                        <td style="text-align:center;">
+                            <span class="stock-qty-pill ${stockCls}" title="On hand: ${p.stock_qty} | Reserved: ${p.reserved_qty}">
+                                ${availQty} ${escapeHtml(p.unit_name || 'Pieces')}
+                            </span>
+                        </td>
+                        <td style="text-align:right;">
+                            <strong class="order-amount-text">Rs. ${formatMoney(p.selling_price)}</strong>
+                        </td>
+                        <td style="text-align:center;">
+                            <div class="table-action-group">
+                                <button type="button" class="btn btn-view-pill btn-action-icon-only" title="View Product Details" onclick="viewProduct(${p.id})">
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                </button>
+                                ${canDo('manage_products') ? `
+                                <button type="button" class="btn btn-edit-pill btn-action-icon-only" title="Edit Product" onclick="editProduct(${p.id})">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                                </button>` : ''}
+                                ${canDo('delete_products') ? `
+                                <button type="button" class="btn btn-delete-pill btn-action-icon-only" title="Delete Product" onclick="deleteProduct(${p.id}, '${escapeHtml(p.name).replace(/'/g, "\\'")}')">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                                </button>` : ''}
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        const start = data.total === 0 ? 0 : ((data.page - 1) * data.page_size) + 1;
+        const end = Math.min(data.total, data.page * data.page_size);
+        document.getElementById('prodShowingText').textContent = `Showing ${start} to ${end} of ${data.total} entries`;
+
+        const totalPages = Math.max(1, Math.ceil(data.total / data.page_size));
+        const pagEl = document.getElementById('prodPagination');
+        let pagHtml = `<button class="page-btn" ${data.page <= 1 ? 'disabled' : ''} onclick="goProdPage(${data.page - 1})">&lsaquo;</button>`;
+        for (let i = 1; i <= totalPages; i++) {
+            pagHtml += `<button class="page-btn ${i === data.page ? 'active' : ''}" onclick="goProdPage(${i})">${i}</button>`;
+        }
+        pagHtml += `<button class="page-btn" ${data.page >= totalPages ? 'disabled' : ''} onclick="goProdPage(${data.page + 1})">&rsaquo;</button>`;
+        pagEl.innerHTML = pagHtml;
+    } catch (err) {
+        showToast('Failed to load products', 'error');
+    }
+}
+
+function goProdPage(page) {
+    state.prodPage = page;
+    loadProducts();
+}
+
+function openProductDrawer(product = null) {
+    resetProductForm();
+    if (product) {
+        document.getElementById('drawerTitle').textContent = 'Edit Product';
+        document.getElementById('prodId').value = product.id;
+        document.getElementById('prodName').value = product.name;
+        document.getElementById('prodUnit').value = product.unit_name || 'Pieces';
+        document.getElementById('prodBrand').value = product.brand_name || 'No Brand';
+        document.getElementById('prodCategory').value = product.category_name || 'No Category';
+        document.getElementById('prodSku').value = product.sku || '';
+        document.getElementById('prodPrice').value = product.selling_price;
+        if (document.getElementById('prodCostPrice')) document.getElementById('prodCostPrice').value = product.cost_price ?? 0;
+        if (document.getElementById('prodLowStock')) document.getElementById('prodLowStock').value = product.low_stock_threshold ?? 5;
+        document.getElementById('prodShareOnline').checked = Number(product.share_online) === 1;
+        document.getElementById('prodWeightKg').value = (Number(product.weight_grams || 500) / 1000).toFixed(3);
+        document.getElementById('prodStockQty').value = product.stock_qty || 0;
+        document.getElementById('prodDescription').value = product.description || '';
+        document.getElementById('descCharCount').textContent = (product.description || '').length;
+
+        renderProdVariantsEditor(product.variants || []);
+
+        if (product.images && product.images.length) {
+            const slots = document.querySelectorAll('#imageUploadGrid .slot-preview');
+            product.images.forEach((imgPath, idx) => {
+                if (slots[idx]) {
+                    slots[idx].innerHTML = `<img src="${escapeHtml(imgPath)}" alt="Product">`;
+                }
+            });
+        }
+    } else {
+        document.getElementById('drawerTitle').textContent = 'Add New Product';
+    }
+    document.getElementById('productDrawer').classList.remove('hidden');
+}
+
+function closeProductDrawer() {
+    document.getElementById('productDrawer').classList.add('hidden');
+}
+
+function resetProductForm() {
+    document.getElementById('productForm').reset();
+    document.getElementById('prodId').value = '';
+    if (document.getElementById('prodCostPrice')) document.getElementById('prodCostPrice').value = '0';
+    if (document.getElementById('prodLowStock')) document.getElementById('prodLowStock').value = '5';
+    renderProdVariantsEditor([]);
+    document.getElementById('descCharCount').textContent = '0';
+    document.querySelectorAll('#imageUploadGrid .slot-preview').forEach(el => {
+        el.innerHTML = '+<small>click to upload</small><small>Max 5MB</small>';
+    });
+}
+
+async function editProduct(id) {
+    try {
+        const res = await fetch(`api/products.php?id=${id}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        openProductDrawer(data.data);
+    } catch (err) {
+        showToast('Failed to load product', 'error');
+    }
+}
+
+async function viewProduct(id) {
+    try {
+        const res = await fetch(`api/products.php?id=${id}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        const p = data.data;
+        const weightKg = (Number(p.weight_grams || 0) / 1000).toFixed(3);
+        const availQty = Number(p.available_qty || 0);
+        const isOnline = Number(p.share_online) === 1;
+        const safeNameAttr = escapeHtml(p.name).replace(/'/g, "\\'");
+
+        document.getElementById('modalOrderTitle').innerHTML = `
+            <div class="modal-title-main">
+                <span class="view-order-pill">PRODUCT</span>
+                <span class="view-order-num" style="font-family:inherit;">${escapeHtml(p.name)}</span>
+                <span class="status-pill ${isOnline ? 'status-delivered' : 'status-cancelled'}">
+                    ${isOnline ? '&#127760; Shared Online' : 'Internal Only'}
+                </span>
+            </div>
+        `;
+        const subTitleEl = document.getElementById('modalOrderSubtitle');
+        if (subTitleEl) {
+            subTitleEl.innerHTML = `
+                <div class="modal-sub-details">
+                    <span>SKU: <code>${escapeHtml(p.sku)}</code></span>
+                    <span class="sub-sep">&bull;</span>
+                    <span>Added: <strong>${escapeHtml(p.created_at || '-')}</strong></span>
+                </div>
+            `;
+        }
+
+        document.getElementById('modalOrderBody').innerHTML = `
+            <div class="order-view-container">
+                <!-- Top KPI Strip -->
+                <div class="view-kpi-strip">
+                    <div class="view-kpi-card kpi-total">
+                        <div class="kpi-icon-wrap">&#128176;</div>
+                        <div class="kpi-content">
+                            <span class="kpi-label">SELLING PRICE</span>
+                            <strong class="kpi-value">Rs. ${formatMoney(p.selling_price)}</strong>
+                        </div>
+                    </div>
+                    <div class="view-kpi-card">
+                        <div class="kpi-icon-wrap">&#128230;</div>
+                        <div class="kpi-content">
+                            <span class="kpi-label">AVAILABLE STOCK</span>
+                            <strong class="kpi-value" style="color:${availQty <= 5 ? 'var(--danger)' : 'var(--success)'};">${availQty} ${escapeHtml(p.unit_name || 'Pieces')}</strong>
+                            <span class="kpi-sub-pill">Total: ${p.stock_qty} &bull; Reserved: ${p.reserved_qty}</span>
+                        </div>
+                    </div>
+                    <div class="view-kpi-card">
+                        <div class="kpi-icon-wrap">&#9878;</div>
+                        <div class="kpi-content">
+                            <span class="kpi-label">PACKAGE WEIGHT</span>
+                            <strong class="kpi-value">${weightKg} kg</strong>
+                            <span class="kpi-sub-pill">${p.weight_grams} grams</span>
+                        </div>
+                    </div>
+                    <div class="view-kpi-card">
+                        <div class="kpi-icon-wrap">&#127991;</div>
+                        <div class="kpi-content">
+                            <span class="kpi-label">BRAND &amp; CATEGORY</span>
+                            <strong class="kpi-value">${escapeHtml(p.brand_name || 'No Brand')}</strong>
+                            <span class="kpi-sub-pill">${escapeHtml(p.category_name || 'No Category')}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Details & Gallery Grid -->
+                <div class="order-view-grid">
+                    <div class="order-view-card">
+                        <div class="view-card-head">
+                            <div class="view-card-head-title">
+                                <span class="head-icon">&#128203;</span>
+                                <strong>Catalog &amp; Inventory Specs</strong>
+                            </div>
+                        </div>
+                        <div class="view-card-body" style="gap:8px;">
+                            <div class="view-detail-row">
+                                <span class="v-label">Product SKU:</span>
+                                <code class="v-value">${escapeHtml(p.sku)}</code>
+                            </div>
+                            <div class="view-detail-row">
+                                <span class="v-label">Brand Name:</span>
+                                <strong class="v-value">${escapeHtml(p.brand_name || 'No Brand')}</strong>
+                            </div>
+                            <div class="view-detail-row">
+                                <span class="v-label">Category Name:</span>
+                                <strong class="v-value">${escapeHtml(p.category_name || 'No Category')}</strong>
+                            </div>
+                            <div class="view-detail-row">
+                                <span class="v-label">Unit Measure:</span>
+                                <span class="v-value">${escapeHtml(p.unit_name || 'Pieces')}</span>
+                            </div>
+                            <div class="view-detail-row">
+                                <span class="v-label">Cost Price / Profit:</span>
+                                <span class="v-value">
+                                    Rs. ${formatMoney(p.cost_price || 0)}
+                                    &bull; <strong style="color:#16a34a;">+Rs. ${formatMoney(Math.max(0, Number(p.selling_price || 0) - Number(p.cost_price || 0)))} (${Number(p.selling_price) > 0 ? Math.round(((Number(p.selling_price) - Number(p.cost_price || 0)) / Number(p.selling_price)) * 100) : 0}%)</strong>
+                                </span>
+                            </div>
+                            <div class="view-detail-row">
+                                <span class="v-label">Low Stock Alert Level:</span>
+                                <span class="v-value">&le; ${p.low_stock_threshold ?? 5} ${escapeHtml(p.unit_name || 'Pieces')}</span>
+                            </div>
+                            <div class="view-detail-row">
+                                <span class="v-label">Stock On Hand:</span>
+                                <span class="v-value">${p.stock_qty} (Reserved: ${p.reserved_qty})</span>
+                            </div>
+                            ${p.variants && p.variants.length ? `
+                            <div style="margin-top:10px; padding-top:10px; border-top:1px solid #f1f5f9;">
+                                <span class="v-label" style="display:block; margin-bottom:6px; font-weight:700;">Variants (${p.variants.length}):</span>
+                                <div style="display:flex; flex-wrap:wrap; gap:6px;">
+                                    ${p.variants.map(v => `
+                                        <span class="brand-tag-pill" style="font-size:11.5px;">
+                                            ${escapeHtml(v.variant_name)} &bull; Stock: <strong>${v.available_qty}</strong>
+                                        </span>
+                                    `).join('')}
+                                </div>
+                            </div>` : ''}
+                            <div class="view-detail-row">
+                                <span class="v-label">ERP Sync Status:</span>
+                                <span class="v-value" style="text-transform:capitalize;">${escapeHtml(String(p.erp_sync_status || 'not_synced').replace(/_/g, ' '))}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="order-view-card">
+                        <div class="view-card-head">
+                            <div class="view-card-head-title">
+                                <span class="head-icon">&#128444;</span>
+                                <strong>Product Images &amp; Description</strong>
+                            </div>
+                        </div>
+                        <div class="view-card-body">
+                            ${p.images && p.images.length ? `
+                                <div class="prod-gallery-grid">
+                                    ${p.images.map(src => `
+                                        <a href="${escapeHtml(src)}" target="_blank" class="prod-gallery-item" title="Click to view full image">
+                                            <img src="${escapeHtml(src)}" alt="${escapeHtml(p.name)}">
+                                        </a>
+                                    `).join('')}
+                                </div>
+                            ` : `
+                                <div class="prod-gallery-empty">
+                                    <span>&#128247;</span>
+                                    <small class="muted">No product images uploaded yet</small>
+                                </div>
+                            `}
+
+                            <div class="prod-desc-box">
+                                <span class="v-label" style="display:block; margin-bottom:4px;">Description:</span>
+                                <p class="prod-desc-text">${p.description ? escapeHtml(p.description) : '<span class="muted">No description provided.</span>'}</p>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Modal Footer Actions -->
+                <div class="view-modal-footer">
+                    <div>
+                        ${canDo('delete_products') ? `
+                        <button type="button" class="btn btn-delete-pill-lg" onclick="closeModal(); deleteProduct(${p.id}, '${safeNameAttr}')">
+                            &#128465; Delete Product
+                        </button>` : ''}
+                    </div>
+                    <div style="display:flex; gap:10px;">
+                        ${canDo('manage_products') ? `
+                        <button type="button" class="btn btn-outline-primary" onclick="closeModal(); editProduct(${p.id})">
+                            &#9998; Edit Product
+                        </button>` : ''}
+                        <button type="button" class="btn btn-secondary" onclick="closeModal()">Close</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.getElementById('orderModal').classList.remove('hidden');
+    } catch (err) {
+        showToast('Failed to view product', 'error');
+    }
+}
+
+async function deleteProduct(id, name) {
+    if (!confirm(`Are you sure you want to delete product "${name}"?`)) return;
+
+    try {
+        const res = await fetch(`api/products.php?id=${id}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        showToast(data.message || 'Product deleted!', 'success');
+        await loadProducts();
+        await loadMasterData();
+    } catch (err) {
+        showToast(err.message || 'Failed to delete product', 'error');
+    }
+}
+
+async function saveProduct(e) {
+    e.preventDefault();
+    const variantsInput = document.getElementById('prodVariantsJson');
+    if (variantsInput) {
+        variantsInput.value = JSON.stringify(collectProdVariants());
+    }
+    const form = document.getElementById('productForm');
+    const formData = new FormData(form);
+    if (!document.getElementById('prodShareOnline').checked) {
+        formData.set('share_online', '0');
+    }
+
+    try {
+        const res = await fetch('api/products.php', {
+            method: 'POST',
+            body: formData,
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        showToast(data.message || 'Product saved!', 'success');
+        closeProductDrawer();
+        if (document.getElementById('productsTableBody')) await loadProducts();
+        await loadMasterData(); // keep Quick Order product dropdown updated
+    } catch (err) {
+        showToast(err.message || 'Failed to save product', 'error');
+    }
+}
+
+// --- Customers Management ---
+function bindCustomersEvents() {
+    document.getElementById('custSearch').addEventListener('input', debounce(() => { state.custPage = 1; loadCustomers(); }, 300));
+    document.getElementById('custFilterBy').addEventListener('change', () => { state.custPage = 1; loadCustomers(); });
+    document.getElementById('custPageSize').addEventListener('change', () => { state.custPage = 1; loadCustomers(); });
+    document.getElementById('btnOpenAddCustomer').addEventListener('click', () => openCustomerDrawer(null, 'add'));
+    const btnResetCust = document.getElementById('btnResetCustFilters');
+    if (btnResetCust) {
+        btnResetCust.addEventListener('click', () => {
+            document.getElementById('custFilterBy').value = 'all';
+            document.getElementById('custSearch').value = '';
+            state.custPage = 1;
+            loadCustomers();
+        });
+    }
+}
+
+async function loadCustomers() {
+    const q = document.getElementById('custSearch').value.trim();
+    const filterBy = document.getElementById('custFilterBy').value;
+    const pageSize = document.getElementById('custPageSize').value;
+    const params = new URLSearchParams({ page: state.custPage, page_size: pageSize, filter_by: filterBy });
+    if (q) params.set('q', q);
+
+    try {
+        const res = await fetch(`api/customers.php?${params.toString()}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        if (data.stats) {
+            const totalEl = document.getElementById('custStatTotal');
+            const rtoEl = document.getElementById('custStatRto');
+            if (totalEl) totalEl.textContent = data.stats.total_customers || 0;
+            if (rtoEl) rtoEl.textContent = data.stats.rto_risk_count || 0;
+        }
+
+        const tbody = document.getElementById('customersTableBody');
+        if (!data.customers.length) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center muted" style="padding:36px;"><strong>No Customers Found</strong><br>Try another search or click + Add New Customer.</td></tr>';
+        } else {
+            tbody.innerHTML = data.customers.map(c => {
+                const nameParts = String(c.name || 'C').trim().split(/\s+/);
+                const initials = nameParts.length >= 2
+                    ? (nameParts[0][0] + nameParts[1][0]).toUpperCase()
+                    : (nameParts[0][0] || 'C').toUpperCase();
+                const rto = Number(c.rto_count || 0);
+                const safeNameAttr = escapeHtml(c.name).replace(/'/g, "\\'");
+                return `
+                    <tr>
+                        <td>
+                            <span class="order-code-badge">${escapeHtml(c.reference_id || '-')}</span>
+                        </td>
+                        <td>
+                            <div class="cust-table-profile">
+                                <div class="cust-avatar-sm">${initials}</div>
+                                <div>
+                                    <div class="cust-name-main">${escapeHtml(c.name)}</div>
+                                    ${c.email ? `<div class="cust-meta-sub">${escapeHtml(c.email)}</div>` : ''}
+                                </div>
+                            </div>
+                        </td>
+                        <td>
+                            <div class="cust-phone-main">&#128222; ${escapeHtml(c.phone)}</div>
+                            ${c.alt_phone ? `<div class="cust-meta-sub">Alt: ${escapeHtml(c.alt_phone)}</div>` : ''}
+                        </td>
+                        <td>
+                            <span class="brand-tag-pill">&#128205; ${escapeHtml(c.city_name || '-')}</span>
+                        </td>
+                        <td style="text-align:center;">
+                            ${rto > 0
+                                ? `<span class="stock-qty-pill stock-out">&#9888; ${rto} RTO</span>`
+                                : `<span class="stock-qty-pill stock-ok">&#10003; Safe (0)</span>`}
+                        </td>
+                        <td style="text-align:center;">
+                            <div class="table-action-group">
+                                <button type="button" class="btn btn-view-pill btn-action-icon-only" title="View Customer Details" onclick="viewCustomer(${c.id})">
+                                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
+                                </button>
+                                ${canDo('manage_customers') ? `
+                                <button type="button" class="btn btn-edit-pill btn-action-icon-only" title="Edit Customer" onclick="editCustomer(${c.id})">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                                </button>` : ''}
+                                ${canDo('delete_customers') ? `
+                                <button type="button" class="btn btn-delete-pill btn-action-icon-only" title="Delete Customer" onclick="deleteCustomer(${c.id}, '${safeNameAttr}')">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                                </button>` : ''}
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+        }
+
+        const start = data.total === 0 ? 0 : ((data.page - 1) * data.page_size) + 1;
+        const end = Math.min(data.total, data.page * data.page_size);
+        document.getElementById('custShowingText').textContent = `Showing ${start} to ${end} of ${data.total} entries`;
+
+        const totalPages = Math.max(1, Math.ceil(data.total / data.page_size));
+        const pagEl = document.getElementById('custPagination');
+        let pagHtml = `<button class="page-btn" ${data.page <= 1 ? 'disabled' : ''} onclick="goCustPage(${data.page - 1})">&lsaquo;</button>`;
+        for (let i = 1; i <= totalPages; i++) {
+            pagHtml += `<button class="page-btn ${i === data.page ? 'active' : ''}" onclick="goCustPage(${i})">${i}</button>`;
+        }
+        pagHtml += `<button class="page-btn" ${data.page >= totalPages ? 'disabled' : ''} onclick="goCustPage(${data.page + 1})">&rsaquo;</button>`;
+        pagEl.innerHTML = pagHtml;
+    } catch (err) {
+        showToast('Failed to load customers', 'error');
+    }
+}
+
+function goCustPage(page) {
+    state.custPage = page;
+    loadCustomers();
+}
+
+function openCustomerDrawer(customer = null, mode = 'add') {
+    const isView = mode === 'view';
+    resetCustomerForm(isView);
+
+    const titles = { add: 'Add New Customer', edit: 'Edit Customer', view: 'View Customer' };
+    document.getElementById('custDrawerTitle').textContent = titles[mode] || 'Customer';
+
+    if (customer) {
+        document.getElementById('editCustId').value = customer.id;
+        document.getElementById('editCustName').value = customer.name || '';
+        document.getElementById('editCustRefId').value = customer.reference_id || '';
+        document.getElementById('editCustPhone1').value = customer.phone || '';
+        document.getElementById('editCustPhone2').value = customer.alt_phone || '';
+        document.getElementById('editCustAddress').value = customer.address || '';
+        document.getElementById('editCustCity').value = customer.city_id || '';
+        document.getElementById('editCustEmail').value = customer.email || '';
+    }
+
+    document.querySelectorAll('#customerForm input, #customerForm select').forEach(el => {
+        if (el.type !== 'hidden') el.disabled = isView;
+    });
+    const backCustBtn = document.getElementById('btnBackCustomerDrawer');
+    if (backCustBtn) backCustBtn.classList.toggle('hidden', isView);
+    document.getElementById('btnClearCustomer').classList.toggle('hidden', isView);
+    document.getElementById('btnSaveCustomer').classList.toggle('hidden', isView);
+    document.getElementById('btnCloseCustomerView').classList.toggle('hidden', !isView);
+
+    document.getElementById('customerDrawer').classList.remove('hidden');
+}
+
+function closeCustomerDrawer() {
+    document.getElementById('customerDrawer').classList.add('hidden');
+}
+
+function resetCustomerForm(isView = false) {
+    document.getElementById('customerForm').reset();
+    document.getElementById('editCustId').value = '';
+    if (!isView) {
+        document.querySelectorAll('#customerForm input, #customerForm select').forEach(el => {
+            el.disabled = false;
+        });
+    }
+}
+
+async function editCustomer(id) {
+    try {
+        const res = await fetch(`api/customers.php?id=${id}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        openCustomerDrawer(data.data, 'edit');
+    } catch (err) {
+        showToast('Failed to load customer', 'error');
+    }
+}
+
+async function viewCustomer(id) {
+    try {
+        const res = await fetch(`api/customers.php?id=${id}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        const c = data.data;
+        const phoneClean = String(c.phone || '').replace(/[^0-9]/g, '');
+        const waPhone = phoneClean.startsWith('0') ? '94' + phoneClean.slice(1) : phoneClean;
+        const waLink = phoneClean ? `https://wa.me/${waPhone}` : '#';
+        const nameParts = String(c.name || 'Customer').trim().split(/\s+/);
+        const initials = nameParts.length >= 2
+            ? (nameParts[0][0] + nameParts[1][0]).toUpperCase()
+            : (nameParts[0][0] || 'C').toUpperCase();
+        const rto = Number(c.rto_count || 0);
+        const safeNameAttr = escapeHtml(c.name).replace(/'/g, "\\'");
+
+        document.getElementById('modalOrderTitle').innerHTML = `
+            <div class="modal-title-main">
+                <span class="view-order-pill">CUSTOMER</span>
+                <span class="view-order-num" style="font-family:inherit;">${escapeHtml(c.name)}</span>
+                <span class="status-pill ${rto > 0 ? 'status-returned' : 'status-delivered'}">
+                    ${rto > 0 ? `&#9888; ${rto} RTO Risk` : '&#10003; Clean History'}
+                </span>
+            </div>
+        `;
+        const subTitleEl = document.getElementById('modalOrderSubtitle');
+        if (subTitleEl) {
+            subTitleEl.innerHTML = `
+                <div class="modal-sub-details">
+                    <span>Ref ID: <code>${escapeHtml(c.reference_id || 'N/A')}</code></span>
+                    <span class="sub-sep">&bull;</span>
+                    <span>Joined: <strong>${escapeHtml(c.created_at || '-')}</strong></span>
+                </div>
+            `;
+        }
+
+        document.getElementById('modalOrderBody').innerHTML = `
+            <div class="order-view-container">
+                <!-- Executive KPI Strip -->
+                <div class="view-kpi-strip">
+                    <div class="view-kpi-card kpi-total">
+                        <div class="kpi-icon-wrap">&#128176;</div>
+                        <div class="kpi-content">
+                            <span class="kpi-label">LIFETIME SPEND</span>
+                            <strong class="kpi-value">Rs. ${formatMoney(c.lifetime_spend || 0)}</strong>
+                        </div>
+                    </div>
+                    <div class="view-kpi-card">
+                        <div class="kpi-icon-wrap">&#128230;</div>
+                        <div class="kpi-content">
+                            <span class="kpi-label">TOTAL ORDERS</span>
+                            <strong class="kpi-value">${c.total_orders || 0} Orders</strong>
+                            <span class="kpi-sub-pill">Active History</span>
+                        </div>
+                    </div>
+                    <div class="view-kpi-card">
+                        <div class="kpi-icon-wrap">&#128205;</div>
+                        <div class="kpi-content">
+                            <span class="kpi-label">DELIVERY LOCATION</span>
+                            <strong class="kpi-value">${escapeHtml(c.city_name || '-')}</strong>
+                            <span class="kpi-sub-pill">${escapeHtml(c.district_name || 'Sri Lanka')}</span>
+                        </div>
+                    </div>
+                    <div class="view-kpi-card">
+                        <div class="kpi-icon-wrap">&#128737;</div>
+                        <div class="kpi-content">
+                            <span class="kpi-label">RTO COUNT</span>
+                            <strong class="kpi-value" style="color:${rto > 0 ? 'var(--danger)' : 'var(--success)'};">${rto} Returns</strong>
+                            <span class="kpi-sub-pill">${rto > 0 ? 'Needs Verification' : 'Reliable Buyer'}</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Contact & Shipping Cards -->
+                <div class="order-view-grid">
+                    <div class="order-view-card recipient-card">
+                        <div class="view-card-head">
+                            <div class="view-card-head-title">
+                                <span class="head-icon">&#128100;</span>
+                                <strong>Contact Information</strong>
+                            </div>
+                        </div>
+                        <div class="view-card-body">
+                            <div class="customer-hero-row">
+                                <div class="customer-avatar-badge">${initials}</div>
+                                <div class="customer-hero-details">
+                                    <h4 class="cust-hero-name">${escapeHtml(c.name)}</h4>
+                                    <div class="cust-phone-actions">
+                                        <a href="tel:${escapeHtml(c.phone)}" class="btn-phone-link">
+                                            <span>&#128222;</span>
+                                            <strong>${escapeHtml(c.phone)}</strong>
+                                        </a>
+                                        ${phoneClean ? `
+                                            <a href="${waLink}" target="_blank" class="btn-wa-action" title="Chat on WhatsApp">
+                                                <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12.031 6.172c-3.181 0-5.767 2.586-5.768 5.766-.001 1.298.38 2.27 1.019 3.287l-.582 2.128 2.182-.573c.978.58 1.911.928 3.145.929 3.178 0 5.767-2.587 5.768-5.766.001-3.187-2.575-5.77-5.764-5.771zm3.392 8.244c-.144.405-.837.774-1.17.824-.299.045-.677.063-1.092-.069-.252-.08-.575-.187-.988-.365-1.739-.751-2.874-2.502-2.961-2.617-.087-.116-.708-.94-.708-1.793s.448-1.273.607-1.446c.159-.173.346-.217.462-.217l.332.007c.106.005.249-.04.39.298.144.347.491 1.2.534 1.287.043.087.072.188.014.304-.058.116-.087.188-.173.289l-.26.304c-.087.086-.177.18-.076.354.101.174.449.741.964 1.201.662.591 1.221.774 1.394.86s.275.072.376-.043c.101-.116.433-.506.549-.68.116-.173.231-.145.39-.087s1.011.477 1.184.564.289.13.332.202c.043.073.043.42-.101.825z"/></svg>
+                                                <span>WhatsApp</span>
+                                            </a>
+                                        ` : ''}
+                                    </div>
+                                </div>
+                            </div>
+                            <div class="view-detail-row">
+                                <span class="v-label">Alternate Phone:</span>
+                                <span class="v-value">${escapeHtml(c.alt_phone || 'Not Provided')}</span>
+                            </div>
+                            <div class="view-detail-row">
+                                <span class="v-label">Email Address:</span>
+                                <span class="v-value">${escapeHtml(c.email || 'Not Provided')}</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="order-view-card">
+                        <div class="view-card-head">
+                            <div class="view-card-head-title">
+                                <span class="head-icon">&#127968;</span>
+                                <strong>Delivery Destination</strong>
+                            </div>
+                        </div>
+                        <div class="view-card-body">
+                            <div class="address-highlight-box">
+                                <div class="address-city-bar">
+                                    <span class="city-icon">&#128205;</span>
+                                    <strong>${escapeHtml(c.city_name || 'City not set')}${c.district_name ? ` (${escapeHtml(c.district_name)})` : ''}</strong>
+                                </div>
+                                <p class="address-text">${escapeHtml(c.address || 'No shipping address saved.')}</p>
+                            </div>
+                            <div class="view-detail-row">
+                                <span class="v-label">Customer Reference ID:</span>
+                                <code class="v-value">${escapeHtml(c.reference_id || '-')}</code>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Footer Actions -->
+                <div class="view-modal-footer">
+                    <div>
+                        ${canDo('delete_customers') ? `
+                        <button type="button" class="btn btn-delete-pill-lg" onclick="closeModal(); deleteCustomer(${c.id}, '${safeNameAttr}')">
+                            &#128465; Delete Customer
+                        </button>` : ''}
+                    </div>
+                    <div style="display:flex; gap:10px;">
+                        ${canDo('manage_customers') ? `
+                        <button type="button" class="btn btn-outline-primary" onclick="closeModal(); editCustomer(${c.id})">
+                            &#9998; Edit Customer
+                        </button>` : ''}
+                        <button type="button" class="btn btn-secondary" onclick="closeModal()">Close</button>
+                    </div>
+                </div>
+            </div>
+        `;
+        document.getElementById('orderModal').classList.remove('hidden');
+    } catch (err) {
+        showToast('Failed to load customer', 'error');
+    }
+}
+
+async function saveCustomer(e) {
+    e.preventDefault();
+    const payload = {
+        id: document.getElementById('editCustId').value || null,
+        name: document.getElementById('editCustName').value.trim(),
+        reference_id: document.getElementById('editCustRefId').value.trim(),
+        phone: document.getElementById('editCustPhone1').value.trim(),
+        alt_phone: document.getElementById('editCustPhone2').value.trim(),
+        address: document.getElementById('editCustAddress').value.trim(),
+        city_id: document.getElementById('editCustCity').value || null,
+        email: document.getElementById('editCustEmail').value.trim(),
+    };
+
+    try {
+        const res = await fetch('api/customers.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        showToast(data.message || 'Customer saved!', 'success');
+        closeCustomerDrawer();
+        if (document.getElementById('customersTableBody')) await loadCustomers();
+        await loadMasterData();
+    } catch (err) {
+        showToast(err.message || 'Failed to save customer', 'error');
+    }
+}
+
+async function deleteCustomer(id, name) {
+    if (!confirm(`Are you sure you want to delete customer "${name}"?`)) return;
+
+    try {
+        const res = await fetch(`api/customers.php?id=${id}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        showToast(data.message || 'Customer deleted!', 'success');
+        await loadCustomers();
+    } catch (err) {
+        showToast(err.message || 'Failed to delete customer', 'error');
+    }
+}
+
+function renderRateCards(container, rates) {
+    container.innerHTML = rates.map(r => `
+        <div class="rate-option" data-courier-id="${r.courier_id}" data-fee="${r.total_fee}">
+            <div>
+                <div class="rate-title">
+                    ${escapeHtml(r.courier_name)}
+                    ${r.is_cheapest ? '<span class="cheapest-pill">CHEAPEST</span>' : ''}
+                </div>
+                <div class="rate-meta">${escapeHtml(r.zone_name)} | Delivery: Rs. ${formatMoney(r.delivery_fee)} | COD Fee: Rs. ${formatMoney(r.cod_fee)}</div>
+            </div>
+            <div class="rate-price">Rs. ${formatMoney(r.total_fee)}</div>
+        </div>
+    `).join('');
+}
+
+// --- Standalone Rate Calculator ---
+function bindRateCalcEvents() {
+    document.getElementById('btnRunCalc').addEventListener('click', async () => {
+        const cityId = document.getElementById('calcCityId').value;
+        const weight = document.getElementById('calcWeight').value;
+        const cod = document.getElementById('calcCod').value || 0;
+        const resultEl = document.getElementById('standaloneRatesResult');
+
+        if (!cityId || !weight) {
+            showToast('Select city and enter weight', 'error');
+            return;
+        }
+
+        try {
+            const res = await fetch(`api/calculate_rate.php?city_id=${cityId}&weight_grams=${weight}&cod_amount=${cod}`);
+            const data = await res.json();
+            if (data.status !== 'success') throw new Error(data.error);
+            renderRateCards(resultEl, data.rates, false);
+        } catch (err) {
+            resultEl.innerHTML = `<p class="alert alert-danger">${escapeHtml(err.message)}</p>`;
+        }
+    });
+}
+
+// --- Dispatch & Courier Manifest Hub ---
+function bindDispatchEvents() {
+    const courSel = document.getElementById('dispFilterCourier');
+    if (courSel && state.couriers) {
+        state.couriers.forEach(c => {
+            const opt = document.createElement('option');
+            opt.value = c.id;
+            opt.textContent = c.name;
+            courSel.appendChild(opt);
+        });
+        courSel.addEventListener('change', loadDispatchQueue);
+    }
+
+    document.getElementById('dispFilterStatus').addEventListener('change', loadDispatchQueue);
+    document.getElementById('btnToggleCourierApiBox').addEventListener('click', () => {
+        document.getElementById('courierApiPanel').classList.toggle('hidden');
+    });
+    document.getElementById('selectAllDispatch').addEventListener('change', e => {
+        document.querySelectorAll('.disp-row-check').forEach(cb => { cb.checked = e.target.checked; });
+    });
+    document.getElementById('btnBulkCreateWaybill').addEventListener('click', bulkCreateWaybills);
+    document.getElementById('btnBulkMarkDispatched').addEventListener('click', bulkMarkDispatched);
+    document.getElementById('btnExportManifestCsv').addEventListener('click', () => triggerManifestExport(false));
+    document.getElementById('btnPrintManifest').addEventListener('click', () => triggerManifestExport(true));
+}
+
+function getSelectedDispatchIds() {
+    return Array.from(document.querySelectorAll('.disp-row-check:checked')).map(cb => parseInt(cb.value, 10));
+}
+
+function triggerManifestExport(isPrint) {
+    const format = document.getElementById('dispCsvFormat').value || 'standard';
+    const courierId = document.getElementById('dispFilterCourier').value || '';
+    const status = document.getElementById('dispFilterStatus').value || '';
+    const ids = getSelectedDispatchIds();
+
+    const params = new URLSearchParams({ format });
+    if (ids.length) {
+        params.set('ids', ids.join(','));
+    } else {
+        if (courierId) params.set('courier_id', courierId);
+        if (status) params.set('status', status);
+    }
+    if (isPrint) params.set('print', '1');
+
+    const url = `api/export_manifest.php?${params.toString()}`;
+    if (isPrint) {
+        window.open(url, '_blank');
+    } else {
+        window.location.href = url;
+    }
+}
+
+async function loadDispatchQueue() {
+    const courierId = document.getElementById('dispFilterCourier').value;
+    const status = document.getElementById('dispFilterStatus').value;
+    const params = new URLSearchParams({ page_size: 100 });
+    if (courierId) params.set('courier_id', courierId);
+    if (status) params.set('status', status);
+
+    try {
+        const res = await fetch(`api/orders.php?${params.toString()}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        const queue = status
+            ? data.orders
+            : data.orders.filter(o => ['confirmed', 'packing', 'ready_to_dispatch', 'dispatched'].includes(o.status));
+
+        const trackedCount = queue.filter(o => o.tracking_number).length;
+        document.getElementById('dispStatReady').textContent = queue.length;
+        document.getElementById('dispStatTracked').textContent = trackedCount;
+
+        const tbody = document.getElementById('dispatchTableBody');
+        if (!queue.length) {
+            tbody.innerHTML = '<tr><td colspan="8" class="text-center muted" style="padding:36px;">No orders in dispatch queue for the selected filters.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = queue.map(o => `
+            <tr>
+                <td style="text-align:center;"><input type="checkbox" class="disp-row-check" value="${o.id}"></td>
+                <td>
+                    <span class="order-code-badge">${escapeHtml(o.order_number)}</span>
+                    <div class="order-date-time" style="margin-top:2px;">${escapeHtml(String(o.created_at).slice(0, 10))}</div>
+                </td>
+                <td>
+                    <div class="cust-name-main">${escapeHtml(o.customer_name)}</div>
+                    <div class="cust-meta-sub">&#128222; ${escapeHtml(o.customer_phone)} &bull; ${escapeHtml(o.city_name || '-')}</div>
+                </td>
+                <td><span class="brand-tag-pill">${escapeHtml(o.courier_name || 'Unassigned')}</span></td>
+                <td>
+                    ${o.tracking_number
+                        ? `<code class="order-code-badge">${escapeHtml(o.tracking_number)}</code>`
+                        : `<span class="muted" style="font-size:12px;">Not generated</span>`}
+                    ${o.courier_tracking_status ? `<div class="order-date-time" style="margin-top:2px;">${escapeHtml(o.courier_tracking_status)}</div>` : ''}
+                </td>
+                <td style="text-align:right;">
+                    <strong class="order-amount-text">${o.payment_method === 'cod' ? 'Rs. ' + formatMoney(o.cod_amount) : 'PREPAID'}</strong>
+                </td>
+                <td style="text-align:center;">
+                    <span class="status-pill status-${o.status}" style="margin:0;">${escapeHtml(o.status.replace(/_/g, ' '))}</span>
+                </td>
+                <td style="text-align:center;">
+                    <div class="table-action-group">
+                        <button type="button" class="btn btn-view-pill btn-action-icon-only" title="Auto-Create Waybill (API)" onclick="dispatchSingleWaybill(${o.id})">&#9889;</button>
+                        ${o.tracking_number ? `<button type="button" class="btn btn-edit-pill btn-action-icon-only" title="Sync Tracking Status" onclick="dispatchSyncSingle(${o.id})">&#8635;</button>` : ''}
+                        <a href="print-label.php?id=${o.id}" target="_blank" class="btn btn-label-pill btn-action-icon-only" title="Print 4x6 Label">&#127991;</a>
+                    </div>
+                </td>
+            </tr>
+        `).join('');
+    } catch (err) {
+        showToast('Failed to load dispatch queue', 'error');
+    }
+}
+
+async function dispatchSingleWaybill(orderId) {
+    try {
+        const res = await fetch('api/courier_dispatch.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'create_waybill', order_id: orderId }),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        showToast(data.message, 'success');
+        loadDispatchQueue();
+    } catch (err) {
+        showToast(err.message || 'Waybill creation failed', 'error');
+    }
+}
+
+async function dispatchSyncSingle(orderId) {
+    try {
+        const res = await fetch('api/courier_dispatch.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'sync_status', order_id: orderId }),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        showToast(data.message, 'success');
+        loadDispatchQueue();
+    } catch (err) {
+        showToast(err.message || 'Status sync failed', 'error');
+    }
+}
+
+async function bulkCreateWaybills() {
+    const ids = getSelectedDispatchIds();
+    if (!ids.length) {
+        showToast('Select at least one order first', 'error');
+        return;
+    }
+    try {
+        const res = await fetch('api/courier_dispatch.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'create_waybill', order_ids: ids }),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        showToast(data.message, 'success');
+        document.getElementById('selectAllDispatch').checked = false;
+        loadDispatchQueue();
+    } catch (err) {
+        showToast(err.message || 'Bulk waybill creation failed', 'error');
+    }
+}
+
+async function bulkMarkDispatched() {
+    const ids = getSelectedDispatchIds();
+    if (!ids.length) {
+        showToast('Select at least one order first', 'error');
+        return;
+    }
+    try {
+        const res = await fetch('api/orders.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ order_ids: ids, status: 'dispatched', remark: 'Dispatched via Handover Manifest' }),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        showToast(`Marked ${data.updated_count} order(s) as Dispatched`, 'success');
+        document.getElementById('selectAllDispatch').checked = false;
+        loadDispatchQueue();
+    } catch (err) {
+        showToast(err.message || 'Failed to mark dispatched', 'error');
+    }
+}
+
+async function loadCourierApiSettings() {
+    const container = document.getElementById('courierApiList');
+    if (!container) return;
+    try {
+        const res = await fetch('api/courier_dispatch.php');
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        container.innerHTML = data.couriers.map(c => `
+            <div class="courier-api-card">
+                <div class="courier-api-head">
+                    <strong>${escapeHtml(c.name)}</strong>
+                    <span class="stock-qty-pill ${c.mode === 'live' ? 'stock-ok' : 'stock-low'}">${c.mode === 'live' ? 'LIVE API' : 'SANDBOX'}</span>
+                </div>
+                <div class="form-group" style="margin-bottom:8px;">
+                    <label style="font-size:11.5px;">API Base URL</label>
+                    <input type="text" id="courUrl_${c.id}" class="input" value="${escapeHtml(c.api_base_url || '')}" placeholder="https://api.${escapeHtml(c.code)}.lk/v1">
+                </div>
+                <div class="form-group" style="margin-bottom:10px;">
+                    <label style="font-size:11.5px;">API Key / Token</label>
+                    <input type="password" id="courKey_${c.id}" class="input" value="${escapeHtml(c.api_key || '')}" placeholder="Enter live API key...">
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="saveCourierApi(${c.id})">Save Credentials</button>
+            </div>
+        `).join('');
+    } catch (err) {
+        container.innerHTML = '<div class="muted">Failed to load courier settings.</div>';
+    }
+}
+
+async function saveCourierApi(courierId) {
+    const api_base_url = document.getElementById(`courUrl_${courierId}`).value.trim();
+    const api_key = document.getElementById(`courKey_${courierId}`).value.trim();
+    try {
+        const res = await fetch('api/courier_dispatch.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'save_courier_api', courier_id: courierId, api_base_url, api_key }),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        showToast(data.message, 'success');
+        loadCourierApiSettings();
+    } catch (err) {
+        showToast(err.message || 'Failed to save API credentials', 'error');
+    }
+}
+
+// --- Returns (RTO) & Stock Restocking ---
+function bindReturnsEvents() {
+    document.getElementById('btnToggleReturnForm').addEventListener('click', () => {
+        document.getElementById('processReturnCard').classList.toggle('hidden');
+    });
+    document.getElementById('btnCloseReturnForm').addEventListener('click', () => {
+        document.getElementById('processReturnCard').classList.add('hidden');
+    });
+    document.getElementById('retOrderSelect').addEventListener('change', e => {
+        loadReturnOrderItems(e.target.value);
+    });
+    document.getElementById('returnProcessForm').addEventListener('submit', submitReturnProcess);
+}
+
+async function loadReturnsPage() {
+    try {
+        const res = await fetch('api/returns.php');
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        if (data.stats) {
+            document.getElementById('retStatTotal').textContent = data.stats.total_returns || 0;
+            document.getElementById('retStatGood').textContent = data.stats.total_good_qty || 0;
+            document.getElementById('retStatDamaged').textContent = data.stats.total_damaged_qty || 0;
+        }
+
+        const sel = document.getElementById('retOrderSelect');
+        sel.innerHTML = '<option value="">Select Order to Return...</option>';
+        (data.eligible_orders || []).forEach(o => {
+            const opt = document.createElement('option');
+            opt.value = o.id;
+            opt.textContent = `#${o.order_number} — ${o.customer_name} (${o.status}, Rs.${formatMoney(o.total_amount)})`;
+            sel.appendChild(opt);
+        });
+
+        const preId = parseInt(document.getElementById('preselectReturnOrderId')?.value || '0', 10);
+        if (preId > 0) {
+            sel.value = String(preId);
+            if (sel.value === String(preId)) {
+                document.getElementById('processReturnCard').classList.remove('hidden');
+                loadReturnOrderItems(preId);
+            }
+            document.getElementById('preselectReturnOrderId').value = '0';
+        }
+
+        const tbody = document.getElementById('returnsTableBody');
+        if (!data.returns.length) {
+            tbody.innerHTML = '<tr><td colspan="6" class="text-center muted" style="padding:36px;">No returns or RTOs processed yet. Click <strong>Process New Return / RTO</strong> above to log a returned parcel.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = data.returns.map(r => `
+            <tr>
+                <td>
+                    <div class="order-date-col">
+                        <span class="order-date-main">${escapeHtml(String(r.processed_at).slice(0, 10))}</span>
+                        <span class="order-date-time">${escapeHtml(String(r.processed_at).slice(11, 16))}</span>
+                    </div>
+                </td>
+                <td>
+                    <span class="order-code-badge">${escapeHtml(r.order_number)}</span>
+                    ${r.courier_name ? `<div class="order-date-time" style="margin-top:2px;">${escapeHtml(r.courier_name)}</div>` : ''}
+                </td>
+                <td>
+                    <div class="cust-name-main">${escapeHtml(r.customer_name)}</div>
+                    <div class="cust-meta-sub">${escapeHtml(r.return_reason)}${r.notes ? ' &bull; ' + escapeHtml(r.notes) : ''}</div>
+                </td>
+                <td style="text-align:center;">
+                    <span class="brand-tag-pill" style="text-transform:uppercase;">${escapeHtml(r.resolution_type.replace(/_/g, ' '))}</span>
+                </td>
+                <td style="text-align:center;">
+                    <div style="display:inline-flex; gap:6px; flex-wrap:wrap; justify-content:center;">
+                        <span class="stock-qty-pill stock-ok">&#10003; ${r.total_good_qty} Good</span>
+                        ${Number(r.total_damaged_qty) > 0 ? `<span class="stock-qty-pill stock-out">&#9888; ${r.total_damaged_qty} Dmg</span>` : ''}
+                    </div>
+                </td>
+                <td style="text-align:right;">
+                    <strong class="order-amount-text">Rs. ${formatMoney(r.refund_amount)}</strong>
+                </td>
+            </tr>
+        `).join('');
+    } catch (err) {
+        showToast('Failed to load returns history', 'error');
+    }
+}
+
+async function loadReturnOrderItems(orderId) {
+    const tbody = document.getElementById('retItemsInspectBody');
+    if (!orderId) {
+        tbody.innerHTML = '<tr><td colspan="4" class="text-center muted" style="padding:24px;">Select an order above to inspect its items.</td></tr>';
+        return;
+    }
+
+    try {
+        const res = await fetch(`api/orders.php?id=${orderId}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        const o = data.data;
+
+        tbody.innerHTML = (o.items || []).map(i => `
+            <tr data-product-id="${i.product_id}" data-ordered-qty="${i.quantity}">
+                <td>
+                    <strong>${escapeHtml(i.product_name)}</strong>
+                    <div class="cust-meta-sub">SKU: ${escapeHtml(i.sku || 'N/A')}</div>
+                </td>
+                <td style="text-align:center;"><strong>${i.quantity}</strong></td>
+                <td style="text-align:center;">
+                    <input type="number" class="input ret-good-inp" value="${i.quantity}" min="0" max="${i.quantity}" style="width:90px; text-align:center; margin:0 auto;">
+                </td>
+                <td style="text-align:center;">
+                    <input type="number" class="input ret-dmg-inp" value="0" min="0" max="${i.quantity}" style="width:90px; text-align:center; margin:0 auto;">
+                </td>
+            </tr>
+        `).join('');
+    } catch (err) {
+        showToast('Failed to load order items', 'error');
+    }
+}
+
+async function submitReturnProcess(e) {
+    e.preventDefault();
+    const orderId = parseInt(document.getElementById('retOrderSelect').value, 10);
+    if (!orderId) {
+        showToast('Select an order first', 'error');
+        return;
+    }
+
+    const rows = Array.from(document.querySelectorAll('#retItemsInspectBody tr[data-product-id]'));
+    const items = rows.map(tr => ({
+        product_id: parseInt(tr.dataset.productId, 10),
+        ordered_qty: parseInt(tr.dataset.orderedQty, 10),
+        good_qty: parseInt(tr.querySelector('.ret-good-inp')?.value || '0', 10),
+        damaged_qty: parseInt(tr.querySelector('.ret-dmg-inp')?.value || '0', 10),
+    }));
+
+    const payload = {
+        order_id: orderId,
+        resolution_type: document.getElementById('retResolution').value,
+        return_reason: document.getElementById('retReason').value,
+        refund_amount: parseFloat(document.getElementById('retRefundAmount').value) || 0,
+        notes: document.getElementById('retNotes').value.trim(),
+        items,
+    };
+
+    try {
+        const res = await fetch('api/returns.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+
+        showToast(data.message || 'Return processed!', 'success');
+        document.getElementById('returnProcessForm').reset();
+        document.getElementById('retItemsInspectBody').innerHTML = '<tr><td colspan="4" class="text-center muted" style="padding:24px;">Select an order above to inspect its items.</td></tr>';
+        document.getElementById('processReturnCard').classList.add('hidden');
+        loadReturnsPage();
+    } catch (err) {
+        showToast(err.message || 'Failed to process return', 'error');
+    }
+}
+
+// --- Utilities ---
+function formatMoney(val) {
+    return Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function escapeHtml(str) {
+    return String(str ?? '').replace(/[&<>"']/g, m => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    }[m]));
+}
+
+function debounce(fn, delay) {
+    let t;
+    return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), delay); };
+}
+
+function showToast(message, type = '') {
+    const container = document.getElementById('toastContainer');
+    const toast = document.createElement('div');
+    toast.className = `toast ${type}`;
+    toast.textContent = message;
+    container.appendChild(toast);
+    setTimeout(() => toast.remove(), 3500);
+}
+
+
+// ============================================================
+// --- Users & Roles Management (Admin Only) ---
+// ============================================================
+function bindUsersEvents() {
+    const searchEl = document.getElementById('userSearchInput');
+    const roleEl = document.getElementById('userRoleFilter');
+    const btnReset = document.getElementById('btnResetUserFilters');
+    const btnAdd = document.getElementById('btnOpenAddUser');
+    const btnClose = document.getElementById('btnCloseUserModal');
+    const btnCancel = document.getElementById('btnCancelUserModal');
+    const backdrop = document.getElementById('userModalBackdrop');
+    const form = document.getElementById('userForm');
+
+    if (searchEl) searchEl.addEventListener('input', debounce(loadUsers, 250));
+    if (roleEl) roleEl.addEventListener('change', loadUsers);
+    if (btnReset) {
+        btnReset.addEventListener('click', () => {
+            if (searchEl) searchEl.value = '';
+            if (roleEl) roleEl.value = '';
+            loadUsers();
+        });
+    }
+    if (btnAdd) btnAdd.addEventListener('click', () => openUserModal(null));
+    if (btnClose) btnClose.addEventListener('click', closeUserModal);
+    if (btnCancel) btnCancel.addEventListener('click', closeUserModal);
+    if (backdrop) backdrop.addEventListener('click', closeUserModal);
+    if (form) form.addEventListener('submit', saveUser);
+}
+
+async function loadUsers() {
+    const tbody = document.getElementById('usersTableBody');
+    if (!tbody) return;
+
+    const params = new URLSearchParams();
+    const search = document.getElementById('userSearchInput')?.value.trim() || '';
+    const role = document.getElementById('userRoleFilter')?.value || '';
+    if (search) params.set('search', search);
+    if (role) params.set('role', role);
+
+    try {
+        const res = await fetch(`api/users.php?${params.toString()}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to load users');
+
+        state.users = data.users || [];
+        const totalEl = document.getElementById('userStatTotal');
+        const activeEl = document.getElementById('userStatActive');
+        if (totalEl) totalEl.textContent = data.stats?.total_users ?? state.users.length;
+        if (activeEl) activeEl.textContent = data.stats?.active_users ?? 0;
+
+        const roleLabels = data.role_labels || {
+            admin: 'Admin',
+            operator: 'Order Operator',
+            packing: 'Packing Staff',
+            accounts: 'Accounts',
+        };
+        const currentUid = Number(data.current_user_id || 0);
+
+        if (!state.users.length) {
+            tbody.innerHTML = '<tr><td colspan="6" class="empty-cell">No users match your filter.</td></tr>';
+            return;
+        }
+
+        tbody.innerHTML = state.users.map(u => {
+            const isSelf = Number(u.id) === currentUid;
+            const initials = (u.name || 'U').split(/\s+/).map(w => w[0] || '').join('').slice(0, 2).toUpperCase();
+            const safeNameAttr = escapeHtml(u.name).replace(/'/g, "\\'");
+            const roleLabel = roleLabels[u.role] || u.role;
+            return `
+                <tr>
+                    <td>
+                        <div class="cust-table-profile">
+                            <div class="cust-avatar-sm">${escapeHtml(initials)}</div>
+                            <div>
+                                <div class="cust-name-main">
+                                    ${escapeHtml(u.name)}
+                                    ${isSelf ? '<span class="self-tag-pill">You</span>' : ''}
+                                </div>
+                                <div class="cust-meta-sub">ID #${u.id}</div>
+                            </div>
+                        </div>
+                    </td>
+                    <td><strong>${escapeHtml(u.email)}</strong></td>
+                    <td>
+                        <span class="role-pill role-${escapeHtml(u.role)}">${escapeHtml(roleLabel)}</span>
+                    </td>
+                    <td style="text-align:center;">
+                        ${Number(u.is_active) === 1
+                            ? '<span class="stock-qty-pill stock-ok">&#10003; Active</span>'
+                            : '<span class="stock-qty-pill stock-out">Disabled</span>'}
+                    </td>
+                    <td>
+                        <span class="muted" style="font-size:12.5px;">${escapeHtml(u.last_login_at || 'Never logged in')}</span>
+                    </td>
+                    <td style="text-align:center;">
+                        <div class="table-action-group">
+                            <button type="button" class="btn btn-edit-pill btn-action-icon-only" title="Edit User" onclick="editUser(${u.id})">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"></path><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"></path></svg>
+                            </button>
+                            ${!isSelf ? `
+                            <button type="button" class="btn btn-delete-pill btn-action-icon-only" title="Delete User" onclick="deleteUser(${u.id}, '${safeNameAttr}')">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                            </button>` : ''}
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">${escapeHtml(err.message || 'Error loading users')}</td></tr>`;
+        showToast(err.message || 'Failed to load users', 'error');
+    }
+}
+
+function openUserModal(user = null) {
+    const modal = document.getElementById('userFormModal');
+    if (!modal) return;
+    const isEdit = Boolean(user && user.id);
+
+    document.getElementById('userModalTitle').textContent = isEdit ? 'Edit Staff User' : 'Add New User';
+    document.getElementById('usrId').value = isEdit ? user.id : 0;
+    document.getElementById('usrName').value = isEdit ? (user.name || '') : '';
+    document.getElementById('usrEmail').value = isEdit ? (user.email || '') : '';
+    document.getElementById('usrRole').value = isEdit ? (user.role || 'operator') : 'operator';
+    document.getElementById('usrActive').value = isEdit ? String(user.is_active) : '1';
+    document.getElementById('usrPassword').value = '';
+    document.getElementById('usrPassword').required = !isEdit;
+    document.getElementById('usrPasswordLabel').textContent = isEdit ? 'New Password (optional)' : 'Password *';
+    document.getElementById('usrPasswordHint').textContent = isEdit
+        ? 'Leave blank to keep the existing password.'
+        : 'Minimum 6 characters required.';
+
+    modal.classList.remove('hidden');
+}
+
+function editUser(id) {
+    const user = (state.users || []).find(u => Number(u.id) === Number(id));
+    if (!user) return;
+    openUserModal(user);
+}
+
+function closeUserModal() {
+    const modal = document.getElementById('userFormModal');
+    if (modal) modal.classList.add('hidden');
+}
+
+async function saveUser(e) {
+    e.preventDefault();
+    const payload = {
+        id: parseInt(document.getElementById('usrId').value || '0', 10),
+        name: document.getElementById('usrName').value.trim(),
+        email: document.getElementById('usrEmail').value.trim(),
+        role: document.getElementById('usrRole').value,
+        is_active: parseInt(document.getElementById('usrActive').value || '1', 10),
+        password: document.getElementById('usrPassword').value,
+    };
+
+    const btn = document.getElementById('btnSaveUser');
+    const origText = btn ? btn.textContent : 'Save User';
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+
+    try {
+        const res = await fetch('api/users.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to save user');
+
+        showToast(data.message || 'User saved successfully', 'success');
+        closeUserModal();
+        await loadUsers();
+    } catch (err) {
+        showToast(err.message || 'Error saving user', 'error');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = origText; }
+    }
+}
+
+async function deleteUser(id, name) {
+    if (!confirm(`Are you sure you want to delete user "${name}"?`)) return;
+    try {
+        const res = await fetch(`api/users.php?id=${id}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to delete user');
+        showToast(data.message || 'User deleted', 'success');
+        await loadUsers();
+    } catch (err) {
+        showToast(err.message || 'Error deleting user', 'error');
+    }
+}
+
+
+// ============================================================
+// --- Product Variants Editor (Size / Color Stock) ---
+// ============================================================
+function renderProdVariantsEditor(variants = []) {
+    const wrap = document.getElementById('prodVariantsWrap');
+    if (!wrap) return;
+    if (!variants.length) {
+        wrap.innerHTML = '<div class="muted" style="font-size:12px;">No variants added. Single product stock will be used.</div>';
+        return;
+    }
+    wrap.innerHTML = '';
+    variants.forEach(v => addProdVariantRow(v));
+}
+
+function addProdVariantRow(v = null) {
+    const wrap = document.getElementById('prodVariantsWrap');
+    if (!wrap) return;
+    const emptyMsg = wrap.querySelector('.muted');
+    if (emptyMsg && !emptyMsg.closest('.variant-row-grid')) emptyMsg.remove();
+
+    const row = document.createElement('div');
+    row.className = 'variant-row-grid';
+    row.dataset.variantId = v && v.id ? String(v.id) : '0';
+    row.innerHTML = `
+        <input type="text" class="input var-color" placeholder="Color (e.g. Black)" value="${escapeHtml(v?.color || '')}">
+        <input type="text" class="input var-size" placeholder="Size (e.g. L)" value="${escapeHtml(v?.size || '')}">
+        <input type="text" class="input var-sku" placeholder="Variant SKU" value="${escapeHtml(v?.sku || '')}">
+        <input type="number" class="input var-stock" min="0" placeholder="Stock" value="${v?.stock_qty ?? 0}">
+        <button type="button" class="btn btn-delete-pill btn-action-icon-only" title="Remove Variant" onclick="this.closest('.variant-row-grid').remove()">&times;</button>
+    `;
+    wrap.appendChild(row);
+}
+
+function collectProdVariants() {
+    const rows = document.querySelectorAll('#prodVariantsWrap .variant-row-grid');
+    const list = [];
+    rows.forEach(r => {
+        const color = r.querySelector('.var-color')?.value.trim() || '';
+        const size = r.querySelector('.var-size')?.value.trim() || '';
+        const sku = r.querySelector('.var-sku')?.value.trim() || '';
+        const stockQty = parseInt(r.querySelector('.var-stock')?.value || '0', 10) || 0;
+        const name = [color, size].filter(Boolean).join(' / ');
+        if (!name) return;
+        list.push({
+            id: parseInt(r.dataset.variantId || '0', 10) || 0,
+            variant_name: name,
+            color,
+            size,
+            sku,
+            stock_qty: Math.max(0, stockQty),
+        });
+    });
+    return list;
+}
+
+// ============================================================
+// --- Payments & COD Reconciliation ---
+// ============================================================
+function bindCodReconciliationEvents() {
+    // Sub-tab switching
+    document.querySelectorAll('.subtab-btn[data-codtab]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('.subtab-btn[data-codtab]').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            const tab = btn.dataset.codtab;
+            document.getElementById('codPanelSettlement')?.classList.toggle('hidden', tab !== 'settlement');
+            document.getElementById('codPanelLedger')?.classList.toggle('hidden', tab !== 'ledger');
+        });
+    });
+
+    // Populate courier filter
+    const courSel = document.getElementById('codCourierFilter');
+    if (courSel && state.couriers.length) {
+        courSel.innerHTML = '<option value="">All Couriers</option>' +
+            state.couriers.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+    }
+
+    document.getElementById('codSearchInput')?.addEventListener('input', debounce(loadCodReconciliation, 250));
+    document.getElementById('codCourierFilter')?.addEventListener('change', loadCodReconciliation);
+    document.getElementById('codStatusFilter')?.addEventListener('change', loadCodReconciliation);
+    document.getElementById('btnResetCodFilters')?.addEventListener('click', () => {
+        document.getElementById('codSearchInput').value = '';
+        document.getElementById('codCourierFilter').value = '';
+        document.getElementById('codStatusFilter').value = '';
+        loadCodReconciliation();
+    });
+
+    const selectAll = document.getElementById('codSelectAll');
+    if (selectAll) {
+        selectAll.addEventListener('change', () => {
+            document.querySelectorAll('.cod-row-check').forEach(cb => { cb.checked = selectAll.checked; });
+            updateCodSelectedCount();
+        });
+    }
+
+    document.getElementById('btnBulkCodReceived')?.addEventListener('click', () => bulkUpdateCodStatus('received'));
+    document.getElementById('btnBulkCodSettled')?.addEventListener('click', () => bulkUpdateCodStatus('settled'));
+
+    // Payment Ledger search & modal
+    document.getElementById('ledgerSearchInput')?.addEventListener('input', debounce(loadPaymentLedger, 250));
+    document.getElementById('btnOpenRecordPayment')?.addEventListener('click', () => openPaymentModal());
+    document.getElementById('btnClosePaymentModal')?.addEventListener('click', closePaymentModal);
+    document.getElementById('btnCancelPaymentModal')?.addEventListener('click', closePaymentModal);
+    document.getElementById('paymentModalBackdrop')?.addEventListener('click', closePaymentModal);
+    document.getElementById('paymentLedgerForm')?.addEventListener('submit', savePaymentLedger);
+
+    // If URL has ?order_id=X, auto-open payment modal for that order after data loads
+    const urlParams = new URLSearchParams(window.location.search);
+    if (urlParams.get('order_id')) {
+        state.pendingPaymentOrderId = parseInt(urlParams.get('order_id'), 10);
+    }
+}
+
+function updateCodSelectedCount() {
+    const cnt = document.querySelectorAll('.cod-row-check:checked').length;
+    const el = document.getElementById('codSelectedCount');
+    if (el) el.textContent = `${cnt} selected`;
+}
+
+async function loadCodReconciliation() {
+    const tbody = document.getElementById('codTableBody');
+    if (!tbody) return;
+
+    const params = new URLSearchParams();
+    const search = document.getElementById('codSearchInput')?.value.trim() || '';
+    const courierId = document.getElementById('codCourierFilter')?.value || '';
+    const codStatus = document.getElementById('codStatusFilter')?.value || '';
+    if (search) params.set('search', search);
+    if (courierId) params.set('courier_id', courierId);
+    if (codStatus) params.set('cod_status', codStatus);
+
+    try {
+        const res = await fetch(`api/cod_reconciliation.php?${params.toString()}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to load COD data');
+
+        const k = data.kpis || {};
+        document.getElementById('codKpiPendingAmt').textContent = `Rs. ${formatMoney(k.pending_amount || 0)}`;
+        document.getElementById('codKpiPendingCnt').textContent = `${k.pending_count || 0} orders`;
+        document.getElementById('codKpiReceivedAmt').textContent = `Rs. ${formatMoney(k.received_amount || 0)}`;
+        document.getElementById('codKpiReceivedCnt').textContent = `${k.received_count || 0} orders`;
+        document.getElementById('codKpiSettledAmt').textContent = `Rs. ${formatMoney(k.settled_amount || 0)}`;
+        document.getElementById('codKpiSettledCnt').textContent = `${k.settled_count || 0} orders`;
+        document.getElementById('codKpiLedgerAmt').textContent = `Rs. ${formatMoney(k.total_recorded || 0)}`;
+        document.getElementById('codKpiLedgerCnt').textContent = `${k.payment_count || 0} payments`;
+
+        // Populate Record Payment order dropdown
+        const payOrdSel = document.getElementById('payOrderId');
+        if (payOrdSel && Array.isArray(data.recent_orders)) {
+            payOrdSel.innerHTML = '<option value="">-- Choose Order --</option>' +
+                data.recent_orders.map(o => `
+                    <option value="${o.id}">
+                        ${escapeHtml(o.order_number)} — ${escapeHtml(o.customer_name)} (Total: Rs. ${formatMoney(o.total_amount)} | Paid: Rs. ${formatMoney(o.paid_amount)})
+                    </option>
+                `).join('');
+            if (state.pendingPaymentOrderId) {
+                openPaymentModal(state.pendingPaymentOrderId);
+                state.pendingPaymentOrderId = null;
+            }
+        }
+
+        const orders = data.orders || [];
+        if (!orders.length) {
+            tbody.innerHTML = '<tr><td colspan="8" class="empty-cell">No COD orders found for this filter.</td></tr>';
+            updateCodSelectedCount();
+            return;
+        }
+
+        tbody.innerHTML = orders.map(o => {
+            const st = o.cod_settlement_status || 'pending';
+            const badgeCls = st === 'settled' ? 'cod-settled' : (st === 'received' ? 'cod-received' : 'cod-pending');
+            return `
+                <tr>
+                    <td style="text-align:center;">
+                        <input type="checkbox" class="cod-row-check" value="${o.id}" onchange="updateCodSelectedCount()">
+                    </td>
+                    <td>
+                        <div><strong class="order-code-badge">${escapeHtml(o.order_number)}</strong></div>
+                        <div class="cust-meta-sub">${o.tracking_number ? `WB: ${escapeHtml(o.tracking_number)}` : escapeHtml(o.status)}</div>
+                    </td>
+                    <td>
+                        <div class="cust-name-main">${escapeHtml(o.customer_name)}</div>
+                        <div class="cust-meta-sub">${escapeHtml(o.customer_phone)}</div>
+                    </td>
+                    <td><span class="brand-tag-pill">${escapeHtml(o.courier_name || 'Unassigned')}</span></td>
+                    <td style="text-align:right;">
+                        <strong class="order-amount-text">Rs. ${formatMoney(o.cod_collectible)}</strong>
+                        ${Number(o.paid_amount) > 0 ? `<div class="cust-meta-sub" style="color:#16a34a;">Adv: Rs. ${formatMoney(o.paid_amount)}</div>` : ''}
+                    </td>
+                    <td style="text-align:center;">
+                        <span class="cod-status-pill ${badgeCls}">${escapeHtml(st.toUpperCase())}</span>
+                    </td>
+                    <td>
+                        <div style="font-size:12.5px; font-weight:600;">${escapeHtml(o.cod_settlement_ref || '—')}</div>
+                        ${o.cod_settled_at ? `<div class="cust-meta-sub">${escapeHtml(o.cod_settled_at)}</div>` : ''}
+                    </td>
+                    <td style="text-align:center;">
+                        <div style="display:flex; gap:5px; justify-content:center;">
+                            ${st === 'pending' ? `<button type="button" class="btn btn-outline-primary btn-sm" style="padding:4px 8px; font-size:11.5px;" onclick="singleUpdateCodStatus(${o.id}, 'received')">Received</button>` : ''}
+                            ${st !== 'settled' ? `<button type="button" class="btn btn-primary btn-sm" style="padding:4px 8px; font-size:11.5px;" onclick="singleUpdateCodStatus(${o.id}, 'settled')">Settle</button>` : '<span class="muted" style="font-size:11.5px;">&#10003; Done</span>'}
+                        </div>
+                    </td>
+                </tr>
+            `;
+        }).join('');
+        updateCodSelectedCount();
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
+        showToast(err.message || 'Failed to load COD orders', 'error');
+    }
+}
+
+async function singleUpdateCodStatus(orderId, newStatus) {
+    let ref = '';
+    if (newStatus === 'settled') {
+        ref = prompt('Enter Bank Deposit / Settlement Reference # (optional):', '') || '';
+    }
+    await submitCodStatusUpdate([orderId], newStatus, ref);
+}
+
+async function bulkUpdateCodStatus(newStatus) {
+    const ids = Array.from(document.querySelectorAll('.cod-row-check:checked')).map(cb => parseInt(cb.value, 10));
+    if (!ids.length) {
+        showToast('Select at least one COD order first', 'error');
+        return;
+    }
+    const ref = document.getElementById('codBulkRef')?.value.trim() || '';
+    await submitCodStatusUpdate(ids, newStatus, ref);
+}
+
+async function submitCodStatusUpdate(orderIds, newStatus, settlementRef) {
+    try {
+        const res = await fetch('api/cod_reconciliation.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                order_ids: orderIds,
+                cod_settlement_status: newStatus,
+                settlement_ref: settlementRef,
+            }),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Update failed');
+        showToast(data.message || 'COD status updated', 'success');
+        if (document.getElementById('codSelectAll')) document.getElementById('codSelectAll').checked = false;
+        await loadCodReconciliation();
+    } catch (err) {
+        showToast(err.message || 'Failed to update COD status', 'error');
+    }
+}
+
+async function loadPaymentLedger() {
+    const tbody = document.getElementById('ledgerTableBody');
+    if (!tbody) return;
+    const search = document.getElementById('ledgerSearchInput')?.value.trim() || '';
+    const params = new URLSearchParams();
+    if (search) params.set('search', search);
+
+    try {
+        const res = await fetch(`api/order_payments.php?${params.toString()}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        const rows = data.payments || [];
+        if (!rows.length) {
+            tbody.innerHTML = '<tr><td colspan="7" class="empty-cell">No payments recorded yet. Click "+ Record Payment / Slip" to add one.</td></tr>';
+            return;
+        }
+        tbody.innerHTML = rows.map(p => `
+            <tr>
+                <td><span style="font-size:12.5px;">${escapeHtml(p.paid_at || p.created_at)}</span></td>
+                <td>
+                    <div><strong class="order-code-badge">${escapeHtml(p.order_number)}</strong></div>
+                    <div class="cust-meta-sub">${escapeHtml(p.customer_name)}</div>
+                </td>
+                <td>
+                    <span class="brand-tag-pill" style="text-transform:capitalize;">${escapeHtml(String(p.payment_type).replace(/_/g, ' '))}</span>
+                    <div class="cust-meta-sub" style="text-transform:capitalize;">${escapeHtml(String(p.payment_method).replace(/_/g, ' '))}</div>
+                </td>
+                <td>
+                    <strong>${escapeHtml(p.reference_no || '—')}</strong>
+                    ${p.notes ? `<div class="cust-meta-sub">${escapeHtml(p.notes)}</div>` : ''}
+                </td>
+                <td style="text-align:right;"><strong class="order-amount-text" style="color:#16a34a;">Rs. ${formatMoney(p.amount)}</strong></td>
+                <td style="text-align:center;">
+                    ${p.slip_path
+                        ? `<a href="${escapeHtml(p.slip_path)}" target="_blank" class="btn btn-outline-primary btn-sm" style="padding:3px 9px; font-size:11.5px;">&#128206; View Slip</a>`
+                        : '<span class="muted" style="font-size:11.5px;">No slip</span>'}
+                </td>
+                <td style="text-align:center;">
+                    <button type="button" class="btn btn-delete-pill btn-action-icon-only" title="Delete Payment" onclick="deletePaymentEntry(${p.id})">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+                    </button>
+                </td>
+            </tr>
+        `).join('');
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
+    }
+}
+
+function openPaymentModal(preselectOrderId = null) {
+    const form = document.getElementById('paymentLedgerForm');
+    if (form) form.reset();
+    if (preselectOrderId && document.getElementById('payOrderId')) {
+        document.getElementById('payOrderId').value = String(preselectOrderId);
+    }
+    document.getElementById('paymentFormModal')?.classList.remove('hidden');
+}
+
+function closePaymentModal() {
+    document.getElementById('paymentFormModal')?.classList.add('hidden');
+}
+
+async function savePaymentLedger(e) {
+    e.preventDefault();
+    const form = document.getElementById('paymentLedgerForm');
+    const fd = new FormData(form);
+    const btn = document.getElementById('btnSavePayment');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+
+    try {
+        const res = await fetch('api/order_payments.php', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to save payment');
+        showToast(data.message || 'Payment recorded!', 'success');
+        closePaymentModal();
+        await Promise.all([loadCodReconciliation(), loadPaymentLedger()]);
+    } catch (err) {
+        showToast(err.message || 'Error recording payment', 'error');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Save Payment'; }
+    }
+}
+
+async function deletePaymentEntry(id) {
+    if (!confirm('Remove this payment entry and recalculate order balance?')) return;
+    try {
+        const res = await fetch(`api/order_payments.php?id=${id}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        showToast('Payment entry removed', 'success');
+        await Promise.all([loadCodReconciliation(), loadPaymentLedger()]);
+    } catch (err) {
+        showToast(err.message || 'Failed to delete payment', 'error');
+    }
+}
+
+// ============================================================
+// --- Inventory & Stock Movement Log ---
+// ============================================================
+function bindInventoryEvents() {
+    document.getElementById('invSearchInput')?.addEventListener('input', debounce(loadInventoryPage, 250));
+    document.getElementById('invTypeFilter')?.addEventListener('change', loadInventoryPage);
+    document.getElementById('btnResetInvFilters')?.addEventListener('click', () => {
+        document.getElementById('invSearchInput').value = '';
+        document.getElementById('invTypeFilter').value = '';
+        loadInventoryPage();
+    });
+
+    document.getElementById('btnOpenStockModal')?.addEventListener('click', () => openStockMoveModal());
+    document.getElementById('btnCloseStockModal')?.addEventListener('click', closeStockMoveModal);
+    document.getElementById('btnCancelStockModal')?.addEventListener('click', closeStockMoveModal);
+    document.getElementById('stockMoveBackdrop')?.addEventListener('click', closeStockMoveModal);
+    document.getElementById('stockMoveForm')?.addEventListener('submit', saveStockMovement);
+
+    document.getElementById('smType')?.addEventListener('change', () => {
+        const isAdj = document.getElementById('smType').value === 'adjustment';
+        const dirGroup = document.getElementById('smDirGroup');
+        if (dirGroup) dirGroup.style.display = isAdj ? 'block' : 'none';
+    });
+
+    document.getElementById('smProductId')?.addEventListener('change', () => {
+        const pid = parseInt(document.getElementById('smProductId').value || '0', 10);
+        const prod = (state.inventoryProducts || []).find(p => Number(p.id) === pid);
+        const varGroup = document.getElementById('smVariantGroup');
+        const varSel = document.getElementById('smVariantId');
+        if (prod && prod.variants && prod.variants.length) {
+            varSel.innerHTML = '<option value="">-- Main Product Stock --</option>' +
+                prod.variants.map(v => `<option value="${v.id}">${escapeHtml(v.variant_name)} (Stock: ${v.stock_qty})</option>`).join('');
+            varGroup?.classList.remove('hidden');
+        } else {
+            varGroup?.classList.add('hidden');
+            if (varSel) varSel.innerHTML = '<option value="">-- Main Product Stock --</option>';
+        }
+        if (prod && document.getElementById('smUnitCost')) {
+            document.getElementById('smUnitCost').value = prod.cost_price || '';
+        }
+    });
+}
+
+async function loadInventoryPage() {
+    const mvBody = document.getElementById('invMovementsBody');
+    const lowBody = document.getElementById('lowStockTableBody');
+    if (!mvBody) return;
+
+    const params = new URLSearchParams();
+    const search = document.getElementById('invSearchInput')?.value.trim() || '';
+    const type = document.getElementById('invTypeFilter')?.value || '';
+    if (search) params.set('search', search);
+    if (type) params.set('type', type);
+
+    try {
+        const res = await fetch(`api/inventory.php?${params.toString()}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to load inventory');
+
+        const s = data.stats || {};
+        document.getElementById('invKpiLowStock').textContent = s.low_stock_count ?? 0;
+        document.getElementById('invKpiOutStock').textContent = s.out_of_stock_count ?? 0;
+        document.getElementById('invKpiCostVal').textContent = `Rs. ${formatMoney(s.total_cost_value || 0)}`;
+        document.getElementById('invKpiRetailVal').textContent = `Rs. ${formatMoney(s.total_retail_value || 0)}`;
+
+        state.inventoryProducts = data.products || [];
+        const prodSel = document.getElementById('smProductId');
+        if (prodSel) {
+            const prev = prodSel.value;
+            prodSel.innerHTML = '<option value="">-- Select Product --</option>' +
+                state.inventoryProducts.map(p => `<option value="${p.id}">${escapeHtml(p.name)} (${escapeHtml(p.sku)}) — Avail: ${p.available_qty}</option>`).join('');
+            if (prev) prodSel.value = prev;
+        }
+
+        // Render Low Stock Alerts
+        const lowList = data.low_stock_products || [];
+        const subEl = document.getElementById('lowStockAlertSubtitle');
+        if (subEl) subEl.textContent = lowList.length ? `${lowList.length} item(s) need attention` : 'All products are well stocked!';
+
+        if (lowBody) {
+            if (!lowList.length) {
+                lowBody.innerHTML = '<tr><td colspan="6" class="empty-cell" style="color:#16a34a;">&#10003; All products are above their low-stock threshold.</td></tr>';
+            } else {
+                lowBody.innerHTML = lowList.map(p => {
+                    const avail = Number(p.available_qty || 0);
+                    return `
+                        <tr>
+                            <td><strong>${escapeHtml(p.name)}</strong></td>
+                            <td><code>${escapeHtml(p.sku)}</code></td>
+                            <td style="text-align:center;">
+                                <span class="stock-qty-pill ${avail <= 0 ? 'stock-out' : 'stock-low'}">${avail} ${escapeHtml(p.unit_name || 'Pcs')}</span>
+                            </td>
+                            <td style="text-align:center;"><span class="muted">&le; ${p.low_stock_threshold}</span></td>
+                            <td style="text-align:right;">
+                                <span class="muted" style="font-size:12px;">Cost: Rs. ${formatMoney(p.cost_price)}</span><br>
+                                <strong>Sell: Rs. ${formatMoney(p.selling_price)}</strong>
+                            </td>
+                            <td style="text-align:center;">
+                                <button type="button" class="btn btn-primary btn-sm" style="padding:4px 10px; font-size:11.5px;" onclick="openStockMoveModal(${p.id})">+ Restock</button>
+                            </td>
+                        </tr>
+                    `;
+                }).join('');
+            }
+        }
+
+        // Render Stock Movements Log
+        const movements = data.movements || [];
+        if (!movements.length) {
+            mvBody.innerHTML = '<tr><td colspan="6" class="empty-cell">No stock movements found.</td></tr>';
+            return;
+        }
+
+        mvBody.innerHTML = movements.map(m => {
+            const chg = Number(m.qty_change || 0);
+            const chgSign = chg > 0 ? `+${chg}` : String(chg);
+            const chgCls = chg > 0 ? 'mv-qty-pos' : 'mv-qty-neg';
+            return `
+                <tr>
+                    <td><span style="font-size:12px;" class="muted">${escapeHtml(m.created_at)}</span></td>
+                    <td>
+                        <strong>${escapeHtml(m.product_name)}</strong>
+                        ${m.variant_name ? `<span class="brand-tag-pill" style="margin-left:5px; font-size:11px;">${escapeHtml(m.variant_name)}</span>` : ''}
+                        <div class="cust-meta-sub">SKU: ${escapeHtml(m.product_sku)}</div>
+                    </td>
+                    <td><span class="mv-badge mv-${escapeHtml(m.movement_type)}">${escapeHtml(String(m.movement_type).replace(/_/g, ' '))}</span></td>
+                    <td style="text-align:center;"><strong class="${chgCls}">${chgSign}</strong></td>
+                    <td style="text-align:center;"><strong>${m.balance_after}</strong></td>
+                    <td>
+                        <div style="font-size:12.5px;">${escapeHtml(m.note || '—')}</div>
+                        ${m.created_by_name ? `<div class="cust-meta-sub">By ${escapeHtml(m.created_by_name)}</div>` : ''}
+                    </td>
+                </tr>
+            `;
+        }).join('');
+    } catch (err) {
+        mvBody.innerHTML = `<tr><td colspan="6" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
+        showToast(err.message || 'Failed to load inventory', 'error');
+    }
+}
+
+function openStockMoveModal(preselectProductId = null) {
+    const form = document.getElementById('stockMoveForm');
+    if (form) form.reset();
+    document.getElementById('smDirGroup').style.display = 'none';
+    document.getElementById('smVariantGroup')?.classList.add('hidden');
+    if (preselectProductId && document.getElementById('smProductId')) {
+        document.getElementById('smProductId').value = String(preselectProductId);
+        document.getElementById('smProductId').dispatchEvent(new Event('change'));
+    }
+    document.getElementById('stockMoveModal')?.classList.remove('hidden');
+}
+
+function closeStockMoveModal() {
+    document.getElementById('stockMoveModal')?.classList.add('hidden');
+}
+
+async function saveStockMovement(e) {
+    e.preventDefault();
+    const payload = {
+        product_id: parseInt(document.getElementById('smProductId').value || '0', 10),
+        variant_id: document.getElementById('smVariantId')?.value ? parseInt(document.getElementById('smVariantId').value, 10) : null,
+        movement_type: document.getElementById('smType').value,
+        direction: document.getElementById('smDirection')?.value || 'in',
+        qty: parseInt(document.getElementById('smQty').value || '0', 10),
+        unit_cost: document.getElementById('smUnitCost')?.value || '',
+        note: document.getElementById('smNote')?.value.trim() || '',
+    };
+
+    const btn = document.getElementById('btnSaveStockMove');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+
+    try {
+        const res = await fetch('api/inventory.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to save stock movement');
+        showToast(data.message || 'Stock updated!', 'success');
+        closeStockMoveModal();
+        await loadInventoryPage();
+    } catch (err) {
+        showToast(err.message || 'Error saving stock movement', 'error');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Save Movement'; }
+    }
+}
