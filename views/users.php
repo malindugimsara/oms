@@ -23,7 +23,8 @@
                         <strong class="stat-pill-val" style="color:var(--success);" id="userStatActive">0</strong>
                     </div>
                     <button type="button" class="btn btn-add-order-hero" id="btnOpenAddUser">
-                        <span>+</span> Add New User
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                        <span>Add New User</span>
                     </button>
                 </div>
             </div>
@@ -35,7 +36,7 @@
                 <div class="filter-group filter-group-search">
                     <label class="filter-mini-label">SEARCH USERS</label>
                     <div class="search-combo-box">
-                        <span class="search-input-icon">&#128269;</span>
+                        <span class="search-input-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
                         <input type="text" id="userSearchInput" placeholder="Search by name or email..." style="padding-left:34px;">
                     </div>
                 </div>
@@ -75,11 +76,11 @@
         </div>
 
         <!-- Role Permissions Matrix Reference Card -->
-        <div class="card orders-main-card" style="margin-top:20px;">
-            <div class="card-header" style="padding:16px 20px; border-bottom:1px solid #eef0f4; display:flex; align-items:center; justify-content:space-between;">
+        <div class="card orders-main-card">
+            <div class="px-card-head">
                 <div>
-                    <h2 style="margin:0; font-size:15px; font-weight:700; color:#111317;">Role Permissions Matrix</h2>
-                    <p style="margin:3px 0 0; font-size:12.5px; color:#64748b;">Overview of what each role can view, edit, or delete in Hetxa OMS.</p>
+                    <h3>Role Permissions Matrix</h3>
+                    <span class="px-card-sub">Overview of what each role can view, edit, or delete in Hetxa OMS</span>
                 </div>
             </div>
             <div class="table-responsive">

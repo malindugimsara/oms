@@ -15,15 +15,42 @@ $companyId = (int) ($authUser['company_id'] ?? 1);
 
 try {
     if (isset($_GET['phone'])) {
-        $phone = trim((string) $_GET['phone']);
+        $phoneRaw    = trim((string) $_GET['phone']);
+        $phoneDigits = preg_replace('/\D+/', '', $phoneRaw);
         $stmt  = $pdo->prepare('
-            SELECT id, name, phone, alt_phone, address, city_id, rto_count
-            FROM customers
-            WHERE company_id = ? AND phone = ?
+            SELECT c.id, c.reference_id, c.name, c.phone, c.alt_phone, c.email, c.address, c.city_id, c.rto_count,
+                   (SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.id) AS total_orders,
+                   (SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.id AND o.status = "delivered") AS delivered_orders,
+                   (SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.id AND o.status = "returned") AS returned_orders,
+                   (SELECT COALESCE(SUM(total_amount), 0) FROM orders o WHERE o.customer_id = c.id AND o.status NOT IN ("cancelled", "returned")) AS lifetime_spend
+            FROM customers c
+            WHERE c.company_id = ?
+              AND (
+                  c.phone = ?
+                  OR c.alt_phone = ?
+                  OR REPLACE(REPLACE(REPLACE(c.phone, " ", ""), "-", ""), "+", "") = ?
+              )
             LIMIT 1
         ');
-        $stmt->execute([$companyId, $phone]);
+        $stmt->execute([$companyId, $phoneRaw, $phoneRaw, $phoneDigits]);
         $customer = $stmt->fetch();
+
+        if ($customer) {
+            $tot = (int) ($customer['total_orders'] ?? 0);
+            $ret = max((int) ($customer['rto_count'] ?? 0), (int) ($customer['returned_orders'] ?? 0));
+            $customer['returned_orders'] = $ret;
+            $customer['rto_rate_pct']    = $tot > 0 ? round(($ret / $tot) * 100, 1) : ($ret > 0 ? 100.0 : 0.0);
+
+            $retStmt = $pdo->prepare('
+                SELECT id, order_number, status, total_amount, created_at
+                FROM orders
+                WHERE customer_id = ? AND company_id = ? AND status IN ("returned", "cancelled")
+                ORDER BY id DESC
+                LIMIT 5
+            ');
+            $retStmt->execute([(int) $customer['id'], $companyId]);
+            $customer['recent_returns'] = $retStmt->fetchAll();
+        }
 
         echo json_encode([
             'status'   => 'success',

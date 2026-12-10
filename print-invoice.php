@@ -1,19 +1,38 @@
 <?php
 /**
- * Printable Sales Invoice (A4 / Save as PDF)
- * URL: print-invoice.php?id={order_id}
+ * Printable Sales Invoice (A4 / Save as PDF — Single & Batch Print)
+ * URL: print-invoice.php?id={order_id}  OR  print-invoice.php?ids=1,2,3...
  */
 require_once __DIR__ . '/config/db.php';
 require_once __DIR__ . '/config/auth.php';
-requireAuth('view_orders');
+$authUser  = requireAuth('view_orders');
+$companyId = (int) ($authUser['company_id'] ?? 1);
 
-$orderId = isset($_GET['id']) ? (int) $_GET['id'] : 0;
-if ($orderId <= 0) {
-    http_response_code(400);
-    die('Invalid Order ID.');
+$orderIds = [];
+if (!empty($_GET['ids'])) {
+    foreach (explode(',', (string) $_GET['ids']) as $rawId) {
+        $id = (int) trim($rawId);
+        if ($id > 0 && !in_array($id, $orderIds, true)) {
+            $orderIds[] = $id;
+        }
+    }
+} elseif (!empty($_GET['id'])) {
+    $id = (int) $_GET['id'];
+    if ($id > 0) $orderIds[] = $id;
 }
 
-$stmt = $pdo->prepare('
+if (empty($orderIds)) {
+    http_response_code(400);
+    die('Invalid or missing Order ID(s).');
+}
+if (count($orderIds) > 100) {
+    $orderIds = array_slice($orderIds, 0, 100);
+}
+
+$placeholders = implode(',', array_fill(0, count($orderIds), '?'));
+$params = array_merge([$companyId], $orderIds);
+
+$stmt = $pdo->prepare("
     SELECT o.*,
            c.name AS customer_name, c.phone AS customer_phone, c.alt_phone AS customer_alt_phone,
            c.email AS customer_email, c.reference_id AS customer_ref,
@@ -27,33 +46,52 @@ $stmt = $pdo->prepare('
     INNER JOIN districts d ON d.id = ct.district_id
     INNER JOIN companies co ON co.id = o.company_id
     LEFT JOIN couriers cr ON cr.id = o.courier_id
-    WHERE o.id = ?
-    LIMIT 1
-');
-$stmt->execute([$orderId]);
-$order = $stmt->fetch();
+    WHERE o.company_id = ? AND o.id IN ({$placeholders})
+");
+$stmt->execute($params);
+$fetchedOrders = $stmt->fetchAll();
 
-if (!$order) {
+if (empty($fetchedOrders)) {
     http_response_code(404);
-    die('Order not found.');
+    die('No matching orders found.');
 }
 
-$itemsStmt = $pdo->prepare('
-    SELECT oi.quantity, oi.unit_price, oi.line_total, oi.variant_label, p.name AS product_name, p.sku, p.unit_name
+$byId = [];
+foreach ($fetchedOrders as $o) {
+    $byId[(int) $o['id']] = $o;
+}
+$orders = [];
+foreach ($orderIds as $oid) {
+    if (isset($byId[$oid])) {
+        $orders[] = $byId[$oid];
+    }
+}
+
+$matchedIds = array_map(fn($o) => (int) $o['id'], $orders);
+$itemPh     = implode(',', array_fill(0, count($matchedIds), '?'));
+$itemsStmt  = $pdo->prepare("
+    SELECT oi.order_id, oi.quantity, oi.unit_price, oi.line_total, oi.variant_label, p.name AS product_name, p.sku, p.unit_name
     FROM order_items oi
     INNER JOIN products p ON p.id = oi.product_id
-    WHERE oi.order_id = ?
-');
-$itemsStmt->execute([$orderId]);
-$items = $itemsStmt->fetchAll();
+    WHERE oi.order_id IN ({$itemPh})
+");
+$itemsStmt->execute($matchedIds);
+$itemsByOrder = [];
+foreach ($itemsStmt->fetchAll() as $it) {
+    $itemsByOrder[(int) $it['order_id']][] = $it;
+}
 
-$paidAmount = max(0.0, (float) $order['total_amount'] - (float) $order['cod_amount']);
+$isBatch   = count($orders) > 1;
+$idsQuery  = implode(',', $matchedIds);
+$pageTitle = $isBatch
+    ? ('Batch Invoices (' . count($orders) . ') — Hetxa OMS')
+    : ('Invoice — ' . $orders[0]['order_number']);
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
-    <title>Invoice — <?= htmlspecialchars($order['order_number']) ?></title>
+    <title><?= htmlspecialchars($pageTitle) ?></title>
     <link rel="icon" type="image/png" href="assets/img/fav.png">
     <style>
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -73,6 +111,10 @@ $paidAmount = max(0.0, (float) $order['total_amount'] - (float) $order['cod_amou
             color: #fff;
             padding: 12px 18px;
             border-radius: 12px;
+            position: sticky;
+            top: 12px;
+            z-index: 20;
+            box-shadow: 0 10px 24px -8px rgba(17, 19, 23, 0.35);
         }
         .btn {
             border: none;
@@ -91,12 +133,19 @@ $paidAmount = max(0.0, (float) $order['total_amount'] - (float) $order['cod_amou
 
         .invoice-page {
             max-width: 820px;
-            margin: 0 auto;
+            margin: 0 auto 24px;
             background: #fff;
             border-radius: 14px;
             padding: 36px 40px;
             box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
             border: 1px solid #e2e8f0;
+            page-break-after: always;
+            break-after: page;
+        }
+        .invoice-page:last-of-type {
+            margin-bottom: 0;
+            page-break-after: auto;
+            break-after: auto;
         }
         .inv-header {
             display: flex;
@@ -203,19 +252,37 @@ $paidAmount = max(0.0, (float) $order['total_amount'] - (float) $order['cod_amou
         @media print {
             body { background: #fff; padding: 0; }
             .toolbar { display: none !important; }
-            .invoice-page { box-shadow: none; border: none; padding: 14px; max-width: 100%; }
+            .invoice-page {
+                box-shadow: none;
+                border: none;
+                padding: 14px;
+                max-width: 100%;
+                margin: 0;
+            }
         }
     </style>
 </head>
 <body>
     <div class="toolbar">
-        <strong>Sales Invoice &mdash; <?= htmlspecialchars($order['order_number']) ?></strong>
+        <strong>
+            <?= $isBatch
+                ? ('Batch Sales Invoices (' . count($orders) . ' Orders)')
+                : ('Sales Invoice &mdash; ' . htmlspecialchars($orders[0]['order_number'])) ?>
+        </strong>
         <div style="display:flex; gap:8px;">
-            <a href="print-label.php?id=<?= (int) $order['id'] ?>" class="btn btn-secondary">&#127991; 4&times;6 Label</a>
-            <button type="button" class="btn btn-primary" onclick="window.print()">&#128424; Print / Save PDF</button>
+            <a href="print-label.php?<?= $isBatch ? ('ids=' . urlencode($idsQuery)) : ('id=' . (int) $orders[0]['id']) ?>" class="btn btn-secondary">
+                <?= $isBatch ? ('4&times;6 Labels (' . count($orders) . ')') : '4&times;6 Label' ?>
+            </a>
+            <button type="button" class="btn btn-primary" onclick="window.print()">
+                <?= $isBatch ? ('Print All (' . count($orders) . ') / Save PDF') : 'Print / Save PDF' ?>
+            </button>
         </div>
     </div>
 
+    <?php foreach ($orders as $order):
+        $oid   = (int) $order['id'];
+        $items = $itemsByOrder[$oid] ?? [];
+    ?>
     <div class="invoice-page">
         <div class="inv-header">
             <div>
@@ -312,5 +379,6 @@ $paidAmount = max(0.0, (float) $order['total_amount'] - (float) $order['cod_amou
             &mdash; <strong><?= htmlspecialchars($order['company_name']) ?></strong>
         </div>
     </div>
+    <?php endforeach; ?>
 </body>
 </html>

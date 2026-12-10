@@ -107,6 +107,8 @@ if ($method === 'POST') {
             $companyId,
         ]);
 
+        logAudit($pdo, 'settings', 'company_settings_updated', 'company', $companyId, $name, 'Updated store profile, invoice/label or SMS settings', $authUser);
+
         echo json_encode([
             'status'   => 'success',
             'message'  => 'Company settings saved successfully.',

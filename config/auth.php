@@ -46,6 +46,66 @@ function startOmsSession(): void
     }
 }
 
+/**
+ * Generate or return the session CSRF token (64-char hex).
+ */
+function getCsrfToken(): string
+{
+    startOmsSession();
+    if (empty($_SESSION['oms_csrf_token']) || !is_string($_SESSION['oms_csrf_token'])) {
+        $_SESSION['oms_csrf_token'] = bin2hex(random_bytes(32));
+    }
+    return $_SESSION['oms_csrf_token'];
+}
+
+/**
+ * Rotate the session CSRF token (call on login / password change).
+ */
+function regenerateCsrfToken(): string
+{
+    startOmsSession();
+    $_SESSION['oms_csrf_token'] = bin2hex(random_bytes(32));
+    return $_SESSION['oms_csrf_token'];
+}
+
+/**
+ * Constant-time verification of a submitted CSRF token.
+ */
+function verifyCsrfToken(?string $token): bool
+{
+    startOmsSession();
+    $expected = $_SESSION['oms_csrf_token'] ?? '';
+    if (!is_string($expected) || $expected === '' || !is_string($token) || $token === '') {
+        return false;
+    }
+    return hash_equals($expected, trim($token));
+}
+
+/**
+ * Enforce CSRF validation on state-changing API requests (POST, PUT, PATCH, DELETE).
+ */
+function requireApiCsrf(): void
+{
+    $method = strtoupper($_SERVER['REQUEST_METHOD'] ?? 'GET');
+    if (in_array($method, ['GET', 'HEAD', 'OPTIONS'], true)) {
+        return;
+    }
+
+    $submitted = $_SERVER['HTTP_X_CSRF_TOKEN']
+        ?? $_POST['csrf_token']
+        ?? '';
+
+    if (!verifyCsrfToken(is_string($submitted) ? $submitted : '')) {
+        http_response_code(403);
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode([
+            'status' => 'error',
+            'error'  => 'Invalid or expired security token (CSRF). Please refresh the page and try again.',
+        ]);
+        exit;
+    }
+}
+
 function getRolePermissions(string $role): array
 {
     return OMS_ROLE_PERMISSIONS[$role] ?? [];
@@ -142,6 +202,8 @@ function requireApiAuth(?string $permission = null): array
         exit;
     }
 
+    requireApiCsrf();
+
     return $user;
 }
 
@@ -192,4 +254,48 @@ function getCompanySettings(PDO $pdo, int $companyId = 1): array
 
     $cache[$companyId] = $defaults;
     return $defaults;
+}
+
+/**
+ * Record an operational activity entry into audit_logs (safe, never throws).
+ */
+function logAudit(
+    PDO $pdo,
+    string $module,
+    string $action,
+    ?string $entityType = null,
+    $entityId = null,
+    string $entityLabel = '',
+    string $details = '',
+    ?array $user = null
+): void {
+    try {
+        $u         = $user ?? currentUser();
+        $companyId = (int) ($u['company_id'] ?? 1);
+        $userId    = !empty($u['id']) ? (int) $u['id'] : null;
+        $userName  = (string) ($u['name'] ?? 'System');
+        $userRole  = (string) ($u['role'] ?? 'system');
+        $ip        = $_SERVER['REMOTE_ADDR'] ?? null;
+
+        $stmt = $pdo->prepare('
+            INSERT INTO audit_logs
+                (company_id, user_id, user_name, user_role, module, action, entity_type, entity_id, entity_label, details, ip_address)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ');
+        $stmt->execute([
+            $companyId,
+            $userId,
+            mb_substr($userName, 0, 120),
+            mb_substr($userRole, 0, 40),
+            mb_substr($module, 0, 40),
+            mb_substr($action, 0, 60),
+            $entityType !== null ? mb_substr($entityType, 0, 40) : null,
+            $entityId !== null ? mb_substr((string) $entityId, 0, 40) : null,
+            $entityLabel !== '' ? mb_substr($entityLabel, 0, 160) : null,
+            $details !== '' ? $details : null,
+            $ip !== null ? mb_substr((string) $ip, 0, 45) : null,
+        ]);
+    } catch (Throwable $e) {
+        // Audit logging must never interrupt core operations
+    }
 }

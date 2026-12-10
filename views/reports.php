@@ -13,13 +13,19 @@
                 <p class="orders-sub-title">Filter Sales, Profit &amp; Loss, Courier COD Settlements, and Product Velocity — download CSV/Excel or Print PDF.</p>
             </div>
             <div class="orders-header-right">
-                <button type="button" class="btn btn-outline-primary" id="btnPrintReportPdf">&#128424; Print / Save PDF</button>
-                <button type="button" class="btn btn-add-order-hero" id="btnExportReportCsv">&#128229; Export Excel / CSV</button>
+                <button type="button" class="btn btn-outline-primary" id="btnPrintReportPdf">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+                    <span>Print / Save PDF</span>
+                </button>
+                <button type="button" class="btn btn-add-order-hero" id="btnExportReportCsv">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                    <span>Export Excel / CSV</span>
+                </button>
             </div>
         </div>
 
         <!-- Report Type Sub-Tabs -->
-        <div class="subtab-bar" style="margin-bottom:4px; flex-wrap:wrap;">
+        <div class="subtab-bar" style="flex-wrap:wrap;">
             <button type="button" class="subtab-btn active" data-reptype="sales">Sales Report</button>
             <button type="button" class="subtab-btn" data-reptype="profit_loss">Profit &amp; Loss Report</button>
             <button type="button" class="subtab-btn" data-reptype="cod_settlement">Courier COD Settlement</button>
@@ -80,7 +86,7 @@
             </div>
 
             <!-- 4 Dynamic Report KPI Cards -->
-            <div class="kpi-grid-4" id="reportKpiGrid" style="padding:16px 18px; border-bottom:1px solid var(--border); background:#faf9f6;"></div>
+            <div class="kpi-grid-4" id="reportKpiGrid" style="padding:16px 18px; border-bottom:1px solid #f1f3f6; background:#faf9f7;"></div>
 
             <!-- Dynamic Report Data Table -->
             <div class="table-responsive">

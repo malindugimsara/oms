@@ -14,37 +14,58 @@
             </div>
             <div class="orders-header-right">
                 <button type="button" class="btn btn-add-order-hero" id="btnOpenRecordPayment">
-                    <span>+</span> Record Payment / Slip
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    <span>Record Payment / Slip</span>
                 </button>
             </div>
         </div>
 
         <!-- 4 Executive Finance KPI Cards -->
-        <div class="kpi-grid-4" style="margin-bottom:18px;">
+        <div class="kpi-grid-4">
             <div class="kpi-card-clean">
-                <div class="kpi-clean-label">COD PENDING (WITH COURIER)</div>
+                <div class="px-kpi-top">
+                    <span class="kpi-clean-label">COD Pending (Courier)</span>
+                    <span class="px-kpi-icon px-ic-amber">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>
+                    </span>
+                </div>
                 <div class="kpi-clean-val" style="color:#d97706;" id="codKpiPendingAmt">Rs. 0.00</div>
                 <div class="kpi-clean-sub" id="codKpiPendingCnt">0 orders</div>
             </div>
             <div class="kpi-card-clean">
-                <div class="kpi-clean-label">COD RECEIVED</div>
-                <div class="kpi-clean-val" style="color:#2563eb;" id="codKpiReceivedAmt">Rs. 0.00</div>
+                <div class="px-kpi-top">
+                    <span class="kpi-clean-label">COD Received</span>
+                    <span class="px-kpi-icon px-ic-orange">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><rect x="1" y="4" width="22" height="16" rx="2"/><line x1="1" y1="10" x2="23" y2="10"/></svg>
+                    </span>
+                </div>
+                <div class="kpi-clean-val" style="color:#ff5a00;" id="codKpiReceivedAmt">Rs. 0.00</div>
                 <div class="kpi-clean-sub" id="codKpiReceivedCnt">0 orders</div>
             </div>
             <div class="kpi-card-clean">
-                <div class="kpi-clean-label">COD SETTLED TO BANK</div>
-                <div class="kpi-clean-val" style="color:#16a34a;" id="codKpiSettledAmt">Rs. 0.00</div>
+                <div class="px-kpi-top">
+                    <span class="kpi-clean-label">COD Settled to Bank</span>
+                    <span class="px-kpi-icon px-ic-green">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>
+                    </span>
+                </div>
+                <div class="kpi-clean-val" style="color:#15803d;" id="codKpiSettledAmt">Rs. 0.00</div>
                 <div class="kpi-clean-sub" id="codKpiSettledCnt">0 orders</div>
             </div>
             <div class="kpi-card-clean">
-                <div class="kpi-clean-label">LEDGER / ADVANCE COLLECTED</div>
+                <div class="px-kpi-top">
+                    <span class="kpi-clean-label">Ledger / Advance Collected</span>
+                    <span class="px-kpi-icon px-ic-slate">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><line x1="12" y1="1" x2="12" y2="23"/><path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/></svg>
+                    </span>
+                </div>
                 <div class="kpi-clean-val" style="color:#111317;" id="codKpiLedgerAmt">Rs. 0.00</div>
                 <div class="kpi-clean-sub" id="codKpiLedgerCnt">0 payments</div>
             </div>
         </div>
 
         <!-- Sub-Tab Switcher -->
-        <div class="subtab-bar" style="margin-bottom:16px;">
+        <div class="subtab-bar">
             <button type="button" class="subtab-btn active" data-codtab="settlement">COD Settlement Tracking</button>
             <button type="button" class="subtab-btn" data-codtab="ledger">Payment Ledger &amp; Bank Slips</button>
         </div>
@@ -55,7 +76,7 @@
                 <div class="filter-group filter-group-search">
                     <label class="filter-mini-label">SEARCH COD ORDERS</label>
                     <div class="search-combo-box">
-                        <span class="search-input-icon">&#128269;</span>
+                        <span class="search-input-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
                         <input type="text" id="codSearchInput" placeholder="Order #, tracking #, bank ref, customer..." style="padding-left:34px;">
                     </div>
                 </div>
@@ -118,7 +139,7 @@
                 <div class="filter-group filter-group-search">
                     <label class="filter-mini-label">SEARCH PAYMENTS</label>
                     <div class="search-combo-box">
-                        <span class="search-input-icon">&#128269;</span>
+                        <span class="search-input-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
                         <input type="text" id="ledgerSearchInput" placeholder="Order #, customer, reference #..." style="padding-left:34px;">
                     </div>
                 </div>

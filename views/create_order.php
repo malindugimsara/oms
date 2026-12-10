@@ -5,18 +5,12 @@
                     <!-- Page Sub-Header / Quick Bar -->
                     <div class="order-page-bar">
                         <div class="order-page-bar-left">
-                            <div class="breadcrumb-mini">
-                                <a href="index.php">Dashboard</a>
-                                <span>&rsaquo;</span>
-                                <a href="orders.php">Orders</a>
-                                <span>&rsaquo;</span>
-                                <strong id="orderFormBreadcrumbCurrent"><?= !empty($_GET['edit']) ? 'Edit Order' : 'Create New Order' ?></strong>
-                            </div>
+                            <h2 class="px-page-title" id="orderFormBreadcrumbCurrent"><?= !empty($_GET['edit']) ? 'Edit Order' : 'Create New Order' ?></h2>
                             <p class="order-page-subtitle" id="orderFormSubtitle">Organized step-by-step sub-groups for fast, error-free order entry.</p>
                         </div>
                         <div class="order-page-bar-right">
                             <button type="button" class="btn btn-smart-paste-pill" id="btnToggleSmartPaste">
-                                <span class="flash-zap">&#9889;</span>
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
                                 <strong>Smart Paste</strong>
                                 <span class="paste-hint">(WhatsApp / Messenger)</span>
                             </button>
@@ -507,4 +501,25 @@
                         </div>
                     </div>
                 </form>
+
+                <!-- High-RTO Customer Risk Warning Popup Modal -->
+                <div id="rtoRiskModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="rtoRiskTitle">
+                    <div class="modal-backdrop" id="rtoRiskBackdrop"></div>
+                    <div class="modal-content" style="max-width:480px; overflow:hidden;">
+                        <div class="px-rto-modal-head">
+                            <div class="px-rto-modal-ic">
+                                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                            </div>
+                            <div>
+                                <h3 id="rtoRiskTitle" style="margin:0; font-size:17px; font-weight:800; color:#991b1b;">High-RTO Customer Alert</h3>
+                                <p id="rtoRiskSubtitle" style="margin:2px 0 0; font-size:12.5px; color:#b91c1c;">Previous returned parcel(s) detected on this phone number.</p>
+                            </div>
+                        </div>
+                        <div style="padding:18px 22px;" id="rtoRiskBody"></div>
+                        <div style="padding:14px 22px; background:#faf9f7; border-top:1px solid #f1f3f6; display:flex; justify-content:flex-end; gap:9px; flex-wrap:wrap;">
+                            <button type="button" class="btn btn-clean-ghost" id="btnRtoDismiss">Proceed Anyway</button>
+                            <button type="button" class="btn btn-add-order-hero" id="btnRtoRequireAdvance">Require Advance Deposit</button>
+                        </div>
+                    </div>
+                </div>
             </section>

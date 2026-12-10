@@ -14,43 +14,68 @@
             </div>
             <div class="orders-header-right">
                 <button type="button" class="btn btn-add-order-hero" id="btnOpenStockModal">
-                    <span>+</span> Stock Purchase / Adjust
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                    <span>Stock Purchase / Adjust</span>
                 </button>
             </div>
         </div>
 
         <!-- 4 Inventory KPI Cards -->
-        <div class="kpi-grid-4" style="margin-bottom:18px;">
+        <div class="kpi-grid-4">
             <div class="kpi-card-clean">
-                <div class="kpi-clean-label">LOW STOCK ALERTS</div>
+                <div class="px-kpi-top">
+                    <span class="kpi-clean-label">Low Stock Alerts</span>
+                    <span class="px-kpi-icon px-ic-amber">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    </span>
+                </div>
                 <div class="kpi-clean-val" style="color:#d97706;" id="invKpiLowStock">0</div>
                 <div class="kpi-clean-sub">At or below threshold</div>
             </div>
             <div class="kpi-card-clean">
-                <div class="kpi-clean-label">OUT OF STOCK</div>
+                <div class="px-kpi-top">
+                    <span class="kpi-clean-label">Out of Stock</span>
+                    <span class="px-kpi-icon" style="background:#fef2f2; color:#dc2626;">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><circle cx="12" cy="12" r="10"/><line x1="4.93" y1="4.93" x2="19.07" y2="19.07"/></svg>
+                    </span>
+                </div>
                 <div class="kpi-clean-val" style="color:#dc2626;" id="invKpiOutStock">0</div>
                 <div class="kpi-clean-sub">Needs immediate restock</div>
             </div>
             <div class="kpi-card-clean">
-                <div class="kpi-clean-label">INVENTORY COST VALUE</div>
+                <div class="px-kpi-top">
+                    <span class="kpi-clean-label">Inventory Cost Value</span>
+                    <span class="px-kpi-icon px-ic-slate">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/></svg>
+                    </span>
+                </div>
                 <div class="kpi-clean-val" style="color:#111317;" id="invKpiCostVal">Rs. 0.00</div>
                 <div class="kpi-clean-sub">Total stock &times; cost price</div>
             </div>
             <div class="kpi-card-clean">
-                <div class="kpi-clean-label">POTENTIAL RETAIL VALUE</div>
-                <div class="kpi-clean-val" style="color:#16a34a;" id="invKpiRetailVal">Rs. 0.00</div>
+                <div class="px-kpi-top">
+                    <span class="kpi-clean-label">Potential Retail Value</span>
+                    <span class="px-kpi-icon px-ic-green">
+                        <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><polyline points="23 6 13.5 15.5 8.5 10.5 1 18"/><polyline points="17 6 23 6 23 12"/></svg>
+                    </span>
+                </div>
+                <div class="kpi-clean-val" style="color:#15803d;" id="invKpiRetailVal">Rs. 0.00</div>
                 <div class="kpi-clean-sub">Total stock &times; selling price</div>
             </div>
         </div>
 
         <!-- Low Stock Alerts Panel -->
-        <div class="card orders-main-card" id="lowStockCard" style="margin-bottom:18px;">
-            <div class="card-header" style="padding:14px 20px; border-bottom:1px solid #eef0f4; display:flex; align-items:center; justify-content:space-between;">
-                <div style="display:flex; align-items:center; gap:8px;">
-                    <span style="font-size:16px;">&#9888;</span>
-                    <h2 style="margin:0; font-size:15px; font-weight:700; color:#b45309;">Low Stock &amp; Out-of-Stock Alerts</h2>
+        <div class="card orders-main-card" id="lowStockCard">
+            <div class="px-card-head">
+                <div class="px-card-alert-head">
+                    <span class="px-card-badge-ic px-ic-amber">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+                    </span>
+                    <div>
+                        <h3 style="margin:0; font-size:14.5px; font-weight:800; color:#111317;">Low Stock &amp; Out-of-Stock Alerts</h3>
+                        <span class="px-card-sub" id="lowStockAlertSubtitle">Checking stock thresholds...</span>
+                    </div>
                 </div>
-                <span class="muted" style="font-size:12px;" id="lowStockAlertSubtitle">Checking stock thresholds...</span>
             </div>
             <div class="table-responsive">
                 <table class="data-table orders-modern-table">
@@ -77,7 +102,7 @@
                 <div class="filter-group filter-group-search">
                     <label class="filter-mini-label">SEARCH MOVEMENTS</label>
                     <div class="search-combo-box">
-                        <span class="search-input-icon">&#128269;</span>
+                        <span class="search-input-icon"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg></span>
                         <input type="text" id="invSearchInput" placeholder="Search product, SKU, or note..." style="padding-left:34px;">
                     </div>
                 </div>

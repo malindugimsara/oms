@@ -19,22 +19,49 @@ $companyId = (int) ($authUser['company_id'] ?? 1);
 if ($method === 'GET') {
     try {
         if (isset($_GET['id'])) {
+            $custId = (int) $_GET['id'];
             $stmt = $pdo->prepare('
                 SELECT c.*, ct.name AS city_name, d.name AS district_name,
                        (SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.id) AS total_orders,
-                       (SELECT COALESCE(SUM(total_amount), 0) FROM orders o WHERE o.customer_id = c.id AND o.status != "cancelled") AS lifetime_spend
+                       (SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.id AND o.status = "delivered") AS delivered_orders,
+                       (SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.id AND o.status = "returned") AS returned_orders,
+                       (SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.id AND o.status = "cancelled") AS cancelled_orders,
+                       (SELECT COALESCE(SUM(total_amount), 0) FROM orders o WHERE o.customer_id = c.id AND o.status NOT IN ("cancelled", "returned")) AS lifetime_spend
                 FROM customers c
                 LEFT JOIN cities ct ON ct.id = c.city_id
                 LEFT JOIN districts d ON d.id = ct.district_id
                 WHERE c.id = ? AND c.company_id = ?
             ');
-            $stmt->execute([(int) $_GET['id'], $companyId]);
+            $stmt->execute([$custId, $companyId]);
             $customer = $stmt->fetch();
             if (!$customer) {
                 http_response_code(404);
                 echo json_encode(['status' => 'error', 'error' => 'Customer not found.']);
                 exit;
             }
+
+            $totalOrders    = (int) ($customer['total_orders'] ?? 0);
+            $returnedOrders = max((int) ($customer['rto_count'] ?? 0), (int) ($customer['returned_orders'] ?? 0));
+            $customer['returned_orders'] = $returnedOrders;
+            $customer['rto_rate_pct']    = $totalOrders > 0 ? round(($returnedOrders / $totalOrders) * 100, 1) : 0.0;
+
+            $ordStmt = $pdo->prepare('
+                SELECT o.id, o.order_number, o.status, o.total_amount, o.cod_amount, o.payment_method,
+                       o.tracking_number, o.created_at, cr.name AS courier_name,
+                       (SELECT COUNT(*) FROM order_items oi WHERE oi.order_id = o.id) AS item_count,
+                       (SELECT GROUP_CONCAT(CONCAT(oi.quantity, "x ", p.name) SEPARATOR ", ")
+                        FROM order_items oi
+                        INNER JOIN products p ON p.id = oi.product_id
+                        WHERE oi.order_id = o.id) AS items_preview
+                FROM orders o
+                LEFT JOIN couriers cr ON cr.id = o.courier_id
+                WHERE o.customer_id = ? AND o.company_id = ?
+                ORDER BY o.id DESC
+                LIMIT 50
+            ');
+            $ordStmt->execute([$custId, $companyId]);
+            $customer['orders'] = $ordStmt->fetchAll();
+
             echo json_encode(['status' => 'success', 'data' => $customer], JSON_PRETTY_PRINT);
             exit;
         }

@@ -99,6 +99,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (document.getElementById('companySettingsForm')) {
         bindSettingsEvents();
         loadCompanySettings();
+        loadDbBackupInfo();
     }
     if (document.getElementById('reportTableBody')) {
         await loadMasterData();
@@ -108,6 +109,21 @@ document.addEventListener('DOMContentLoaded', async () => {
     if (document.getElementById('courierRatesContainer')) {
         bindCourierRatesEvents();
         loadCourierRateSlabs();
+    }
+    if (document.getElementById('profileDetailsForm')) {
+        bindProfileEvents();
+        loadMyProfile();
+    }
+    if (document.getElementById('scanPackForm')) {
+        bindScanPackEvents();
+    }
+    if (document.getElementById('expensesTableBody')) {
+        bindExpensesEvents();
+        loadExpenses();
+    }
+    if (document.getElementById('auditLogTableBody')) {
+        bindAuditLogEvents();
+        loadAuditLogs();
     }
 });
 
@@ -666,6 +682,22 @@ function bindOrdersEvents() {
         });
     }
 
+    // Orders Batch Print selection bindings
+    document.getElementById('selectAllOrders')?.addEventListener('change', e => {
+        document.querySelectorAll('.order-row-check').forEach(cb => { cb.checked = e.target.checked; });
+        updateOrdersSelectionUI();
+    });
+    document.getElementById('btnOrdersBatchLabels')?.addEventListener('click', () => openBatchPrint('label', 'orders'));
+    document.getElementById('btnOrdersBatchInvoices')?.addEventListener('click', () => openBatchPrint('invoice', 'orders'));
+    document.getElementById('btnOrdersBarLabels')?.addEventListener('click', () => openBatchPrint('label', 'orders'));
+    document.getElementById('btnOrdersBarInvoices')?.addEventListener('click', () => openBatchPrint('invoice', 'orders'));
+    document.getElementById('btnOrdersClearSel')?.addEventListener('click', () => {
+        document.querySelectorAll('.order-row-check').forEach(cb => { cb.checked = false; });
+        const selAll = document.getElementById('selectAllOrders');
+        if (selAll) selAll.checked = false;
+        updateOrdersSelectionUI();
+    });
+
     // View mode toggle (Table vs Kanban Board)
     state.ordersViewMode = localStorage.getItem('oms_orders_view') || 'table';
     const btnTbl = document.getElementById('btnOrdersTableView');
@@ -733,12 +765,16 @@ async function loadOrders() {
         renderOrdersKanban(state.ordersList);
 
         if (!data.orders.length) {
-            tbody.innerHTML = '<tr><td colspan="6" class="text-center muted" style="padding:36px;"><strong>No Results Found</strong><br>Try a different search or click + Add New Order.</td></tr>';
+            tbody.innerHTML = '<tr><td colspan="7" class="text-center muted" style="padding:36px;"><strong>No Results Found</strong><br>Try a different search or click + Add New Order.</td></tr>';
+            updateOrdersSelectionUI();
             return;
         }
 
         tbody.innerHTML = data.orders.map(o => `
-            <tr class="order-list-row ${Number(state.inspectedOrderId) === Number(o.id) ? 'order-row-selected' : ''}" data-order-id="${o.id}" style="cursor:pointer;" onclick="if (!event.target.closest('select,button,a')) inspectOrderSplit(${o.id});">
+            <tr class="order-list-row ${Number(state.inspectedOrderId) === Number(o.id) ? 'order-row-selected' : ''}" data-order-id="${o.id}" style="cursor:pointer;" onclick="if (!event.target.closest('select,button,a,input')) inspectOrderSplit(${o.id});">
+                <td style="text-align:center;">
+                    <input type="checkbox" class="order-row-check" value="${o.id}" onchange="updateOrdersSelectionUI()" aria-label="Select order ${escapeHtml(o.order_number)}">
+                </td>
                 <td>
                     <div class="order-date-col">
                         <span class="order-date-main">${escapeHtml(String(o.created_at).slice(0, 10))}</span>
@@ -784,9 +820,47 @@ async function loadOrders() {
                 </td>
             </tr>
         `).join('');
+        const selAll = document.getElementById('selectAllOrders');
+        if (selAll) selAll.checked = false;
+        updateOrdersSelectionUI();
     } catch (err) {
         showToast('Error loading orders', 'error');
     }
+}
+
+function getSelectedOrderIds(fallbackToVisible = false) {
+    const checked = Array.from(document.querySelectorAll('.order-row-check:checked'))
+        .map(cb => parseInt(cb.value, 10))
+        .filter(id => id > 0);
+    if (checked.length > 0 || !fallbackToVisible) return checked;
+    return (state.ordersList || []).map(o => parseInt(o.id, 10)).filter(id => id > 0);
+}
+
+function updateOrdersSelectionUI() {
+    const selected = getSelectedOrderIds(false);
+    const bar = document.getElementById('ordersBatchBar');
+    const badge = document.getElementById('ordersSelectedCountBadge');
+    const lblBtnTxt = document.getElementById('btnOrdersBatchLabelsTxt');
+    const invBtnTxt = document.getElementById('btnOrdersBatchInvoicesTxt');
+    if (bar) bar.classList.toggle('hidden', selected.length === 0);
+    if (badge) badge.textContent = `${selected.length} selected`;
+    if (lblBtnTxt) lblBtnTxt.textContent = selected.length ? `Labels (${selected.length})` : 'Batch Labels';
+    if (invBtnTxt) invBtnTxt.textContent = selected.length ? `Invoices (${selected.length})` : 'Batch Invoices';
+}
+
+function openBatchPrint(type, source = 'orders') {
+    const ids = source === 'dispatch'
+        ? (getSelectedDispatchIds().length
+            ? getSelectedDispatchIds()
+            : Array.from(document.querySelectorAll('.disp-row-check')).map(cb => parseInt(cb.value, 10)).filter(id => id > 0))
+        : getSelectedOrderIds(true);
+
+    if (!ids.length) {
+        showToast('No orders available to batch print.', 'error');
+        return;
+    }
+    const page = type === 'invoice' ? 'print-invoice.php' : 'print-label.php';
+    window.open(`${page}?ids=${encodeURIComponent(ids.join(','))}`, '_blank');
 }
 
 async function updateOrderStatus(orderId, newStatus) {
@@ -1190,11 +1264,40 @@ function bindQuickOrderEvents() {
     document.getElementById('btnClearOrderTop').addEventListener('click', clearOrderForm);
 
     document.getElementById('orderCustomerId').addEventListener('change', onOrderCustomerChange);
-    document.getElementById('btnLookupPhone').addEventListener('click', lookupInlineCustomerByPhone);
-    document.getElementById('custPhoneInput').addEventListener('blur', () => {
-        if (document.getElementById('custPhoneInput').value.trim().length >= 9 && !document.getElementById('orderCustomerId').value) {
-            lookupInlineCustomerByPhone();
+    document.getElementById('btnLookupPhone').addEventListener('click', () => lookupInlineCustomerByPhone(false));
+    const phoneInputEl = document.getElementById('custPhoneInput');
+    phoneInputEl.addEventListener('input', debounce(() => {
+        const digits = phoneInputEl.value.replace(/\D+/g, '');
+        if (digits.length >= 9) {
+            lookupInlineCustomerByPhone(true);
         }
+    }, 450));
+    phoneInputEl.addEventListener('blur', () => {
+        const digits = phoneInputEl.value.replace(/\D+/g, '');
+        if (digits.length >= 9 && !document.getElementById('orderCustomerId').value) {
+            lookupInlineCustomerByPhone(true);
+        }
+    });
+    // High-RTO Risk Popup modal buttons
+    const closeRtoPopup = () => document.getElementById('rtoRiskModal')?.classList.add('hidden');
+    document.getElementById('btnRtoDismiss')?.addEventListener('click', closeRtoPopup);
+    document.getElementById('rtoRiskBackdrop')?.addEventListener('click', closeRtoPopup);
+    document.getElementById('btnRtoRequireAdvance')?.addEventListener('click', () => {
+        closeRtoPopup();
+        const payBody = document.getElementById('addPaymentBody');
+        const payCaret = document.getElementById('addPaymentCaret');
+        if (payBody && payBody.classList.contains('hidden')) {
+            payBody.classList.remove('hidden');
+            if (payCaret) payCaret.classList.remove('collapsed');
+        }
+        const payMethodSel = document.getElementById('payMethod');
+        if (payMethodSel && !payMethodSel.value) payMethodSel.value = 'bank_transfer';
+        const payAmt = document.getElementById('payAmount');
+        if (payAmt) {
+            payAmt.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            setTimeout(() => { payAmt.focus(); payAmt.select(); }, 250);
+        }
+        showToast('Advance payment section opened — enter deposit amount.', 'success');
     });
     document.getElementById('btnInlineAddCustomer').addEventListener('click', () => openCustomerDrawer(null, 'add'));
     document.getElementById('orderProductPicker').addEventListener('change', onProductPicked);
@@ -1475,10 +1578,69 @@ function fillCustomerFields(cust) {
         setCityComboboxValue('cityId', cust.city_id);
         calculateOrderRates();
     }
-    if (Number(cust.rto_count) > 0) {
-        warnEl.textContent = `High RTO Risk: Customer has ${cust.rto_count} previous returned order(s)!`;
+    const rtoCount = Math.max(Number(cust.rto_count || 0), Number(cust.returned_orders || 0));
+    const totalOrd = Number(cust.total_orders || 0);
+    const rtoPct = cust.rto_rate_pct !== undefined
+        ? Number(cust.rto_rate_pct)
+        : (totalOrd > 0 ? Math.round((rtoCount / totalOrd) * 1000) / 10 : (rtoCount > 0 ? 100 : 0));
+
+    if (rtoCount > 0) {
+        warnEl.innerHTML = `<strong>&#9888; High RTO Risk:</strong> ${escapeHtml(cust.name || 'Customer')} has <strong>${rtoCount} returned order(s)</strong>${totalOrd > 0 ? ` out of ${totalOrd} (${rtoPct}% RTO rate)` : ''}. Consider taking an advance deposit before dispatching COD.`;
         warnEl.classList.remove('hidden');
+        showRtoRiskPopup(cust, rtoCount, totalOrd, rtoPct);
     }
+}
+
+function showRtoRiskPopup(cust, rtoCount, totalOrd, rtoPct) {
+    const modal = document.getElementById('rtoRiskModal');
+    const body  = document.getElementById('rtoRiskBody');
+    const sub   = document.getElementById('rtoRiskSubtitle');
+    if (!modal || !body) return;
+
+    const key = String(cust.id || cust.phone || '');
+    if (key && state.lastRtoPopupKey === key) return;
+    state.lastRtoPopupKey = key;
+
+    if (sub) {
+        sub.textContent = `${cust.name || 'Customer'} (${cust.phone || ''}) — ${rtoCount} returned parcel(s) on record`;
+    }
+
+    const recentReturns = Array.isArray(cust.recent_returns) ? cust.recent_returns : [];
+    const returnsListHtml = recentReturns.length
+        ? `<div class="px-rto-returns-list">
+                <div style="font-size:11px; font-weight:800; color:#64748b; text-transform:uppercase; margin-bottom:6px;">Recent Returned / Cancelled Orders</div>
+                ${recentReturns.map(r => `
+                    <div class="px-rto-ret-row">
+                        <span style="font-family:var(--font-mono); font-weight:700;">${escapeHtml(r.order_number)}</span>
+                        <span class="muted" style="font-size:11.5px;">${escapeHtml(String(r.created_at || '').slice(0, 10))}</span>
+                        <span class="status-pill status-${escapeHtml(r.status)}" style="font-size:10px; padding:2px 8px;">${escapeHtml(r.status)}</span>
+                        <strong style="font-family:var(--font-mono);">Rs. ${formatMoney(r.total_amount)}</strong>
+                    </div>
+                `).join('')}
+           </div>`
+        : '';
+
+    body.innerHTML = `
+        <div class="px-rto-stats-grid">
+            <div class="px-rto-stat-box is-danger">
+                <span>RETURNS / RTO</span>
+                <strong>${rtoCount}</strong>
+            </div>
+            <div class="px-rto-stat-box">
+                <span>TOTAL ORDERS</span>
+                <strong>${totalOrd || rtoCount}</strong>
+            </div>
+            <div class="px-rto-stat-box is-warn">
+                <span>RTO RATE</span>
+                <strong>${rtoPct}%</strong>
+            </div>
+        </div>
+        ${returnsListHtml}
+        <p style="margin:14px 0 0; font-size:12.5px; color:#475569; line-height:1.5;">
+            <strong>Recommendation:</strong> Confirm delivery address via phone/WhatsApp or collect a partial <strong>Advance Bank Transfer</strong> before shipping COD.
+        </p>
+    `;
+    modal.classList.remove('hidden');
 }
 
 function onOrderCustomerChange() {
@@ -2427,7 +2589,10 @@ async function viewCustomer(id) {
         const initials = nameParts.length >= 2
             ? (nameParts[0][0] + nameParts[1][0]).toUpperCase()
             : (nameParts[0][0] || 'C').toUpperCase();
-        const rto = Number(c.rto_count || 0);
+        const rto = Math.max(Number(c.rto_count || 0), Number(c.returned_orders || 0));
+        const rtoPct = Number(c.rto_rate_pct || 0);
+        const deliveredCnt = Number(c.delivered_orders || 0);
+        const custOrders = Array.isArray(c.orders) ? c.orders : [];
         const safeNameAttr = escapeHtml(c.name).replace(/'/g, "\\'");
 
         document.getElementById('modalOrderTitle').innerHTML = `
@@ -2466,7 +2631,7 @@ async function viewCustomer(id) {
                         <div class="kpi-content">
                             <span class="kpi-label">TOTAL ORDERS</span>
                             <strong class="kpi-value">${c.total_orders || 0} Orders</strong>
-                            <span class="kpi-sub-pill">Active History</span>
+                            <span class="kpi-sub-pill">${deliveredCnt} Delivered</span>
                         </div>
                     </div>
                     <div class="view-kpi-card">
@@ -2480,8 +2645,8 @@ async function viewCustomer(id) {
                     <div class="view-kpi-card">
                         <div class="kpi-icon-wrap">&#128737;</div>
                         <div class="kpi-content">
-                            <span class="kpi-label">RTO COUNT</span>
-                            <strong class="kpi-value" style="color:${rto > 0 ? 'var(--danger)' : 'var(--success)'};">${rto} Returns</strong>
+                            <span class="kpi-label">RTO / RETURN RATE</span>
+                            <strong class="kpi-value" style="color:${rto > 0 ? 'var(--danger)' : 'var(--success)'};">${rto} Returns (${rtoPct}%)</strong>
                             <span class="kpi-sub-pill">${rto > 0 ? 'Needs Verification' : 'Reliable Buyer'}</span>
                         </div>
                     </div>
@@ -2546,6 +2711,55 @@ async function viewCustomer(id) {
                                 <code class="v-value">${escapeHtml(c.reference_id || '-')}</code>
                             </div>
                         </div>
+                    </div>
+                </div>
+
+                <!-- Full Customer Order History Table -->
+                <div class="order-view-card" style="margin-top:16px;">
+                    <div class="view-card-head" style="justify-content:space-between;">
+                        <div class="view-card-head-title">
+                            <span class="head-icon">&#128203;</span>
+                            <strong>Order History (${custOrders.length})</strong>
+                        </div>
+                        <span class="muted" style="font-size:12px;">Delivered Spend: <strong>Rs. ${formatMoney(c.lifetime_spend || 0)}</strong></span>
+                    </div>
+                    <div class="table-wrap">
+                        <table class="data-table orders-modern-table px-cust-history-table">
+                            <thead>
+                                <tr>
+                                    <th>DATE</th>
+                                    <th>ORDER #</th>
+                                    <th>ITEMS &amp; COURIER</th>
+                                    <th style="text-align:center;">STATUS</th>
+                                    <th style="text-align:right;">TOTAL (LKR)</th>
+                                    <th style="text-align:center; width:96px;">DOCS</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                ${custOrders.length ? custOrders.map(o => `
+                                    <tr>
+                                        <td style="white-space:nowrap; font-size:12px; color:#64748b;">${escapeHtml(String(o.created_at || '').slice(0, 10))}</td>
+                                        <td><span class="order-code-badge">${escapeHtml(o.order_number)}</span></td>
+                                        <td>
+                                            <div style="font-size:12.5px; font-weight:600; color:#111317; max-width:240px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(o.items_preview || '')}">
+                                                ${escapeHtml(o.items_preview || (o.item_count + ' item(s)'))}
+                                            </div>
+                                            <div style="font-size:11px; color:#64748b;">
+                                                ${escapeHtml(o.courier_name || 'Unassigned')}${o.tracking_number ? ' &bull; ' + escapeHtml(o.tracking_number) : ''}
+                                            </div>
+                                        </td>
+                                        <td style="text-align:center;">
+                                            <span class="status-pill status-${escapeHtml(o.status)}">${escapeHtml(String(o.status || '').replace(/_/g, ' '))}</span>
+                                        </td>
+                                        <td style="text-align:right; font-family:var(--font-mono); font-weight:700;">Rs. ${formatMoney(o.total_amount)}</td>
+                                        <td style="text-align:center; white-space:nowrap;">
+                                            <a href="print-label.php?id=${o.id}" target="_blank" class="btn btn-clean-ghost btn-sm" style="height:26px; padding:0 7px; font-size:11px;" title="Print 4x6 Label">Lbl</a>
+                                            <a href="print-invoice.php?id=${o.id}" target="_blank" class="btn btn-clean-ghost btn-sm" style="height:26px; padding:0 7px; font-size:11px;" title="Print Invoice">Inv</a>
+                                        </td>
+                                    </tr>
+                                `).join('') : '<tr><td colspan="6" class="empty-cell" style="padding:22px !important;">No orders placed by this customer yet.</td></tr>'}
+                            </tbody>
+                        </table>
                     </div>
                 </div>
 
@@ -2678,6 +2892,8 @@ function bindDispatchEvents() {
     document.getElementById('selectAllDispatch').addEventListener('change', e => {
         document.querySelectorAll('.disp-row-check').forEach(cb => { cb.checked = e.target.checked; });
     });
+    document.getElementById('btnBulkPrintLabels')?.addEventListener('click', () => openBatchPrint('label', 'dispatch'));
+    document.getElementById('btnBulkPrintInvoices')?.addEventListener('click', () => openBatchPrint('invoice', 'dispatch'));
     document.getElementById('btnBulkCreateWaybill').addEventListener('click', bulkCreateWaybills);
     document.getElementById('btnBulkMarkDispatched').addEventListener('click', bulkMarkDispatched);
     document.getElementById('btnExportManifestCsv').addEventListener('click', () => triggerManifestExport(false));
@@ -4053,15 +4269,19 @@ function getAllowedPagesForPalette() {
         { label: 'Add New Order', desc: 'Create order with live courier rates', href: 'add-order.php', icon: '➕', perm: 'create_order' },
         { label: 'Orders Workspace', desc: 'Table, Kanban Pipeline & Inspector', href: 'orders.php', icon: '📦', perm: 'view_orders' },
         { label: 'Payments & COD', desc: 'COD Reconciliation & Bank Slips', href: 'cod-reconciliation.php', icon: '💳', perm: 'manage_payments' },
+        { label: 'Expenses & True Profit', desc: 'Log FB/TikTok ads, packaging & net profit', href: 'expenses.php', icon: '💸', perm: 'manage_payments' },
         { label: 'Returns & RTO', desc: 'Process returns & good/damaged restock', href: 'returns.php', icon: '↩️', perm: 'manage_returns' },
         { label: 'Products Catalog', desc: 'Manage products, cost & variants', href: 'products.php', icon: '🏷️', perm: 'view_products' },
         { label: 'Inventory & Stock', desc: 'Low stock alerts & movement log', href: 'inventory.php', icon: '📈', perm: 'manage_inventory' },
         { label: 'Customers', desc: 'Customer directory & RTO risk', href: 'customers.php', icon: '👥', perm: 'view_customers' },
         { label: 'Dispatch & Manifest', desc: 'Waybills & Koombiyo/Domex CSV', href: 'dispatch.php', icon: '🚚', perm: 'dispatch_orders' },
+        { label: 'Barcode Scan & Pack', desc: 'USB/Bluetooth scanner quick-pack & dispatch', href: 'scan-pack.php', icon: '🔫', perm: 'update_order_status' },
         { label: 'Rate Calculator', desc: 'Compare Sri Lankan courier rates', href: 'rate-calculator.php', icon: '⚖️', perm: null },
         { label: 'Courier Rate Slabs', desc: 'Edit 1st Kg, Extra Kg & COD % per zone', href: 'courier-rates.php', icon: '💲', perm: 'manage_settings' },
         { label: 'Users & Roles', desc: 'Staff accounts & RBAC matrix', href: 'users.php', icon: '🛡️', perm: 'manage_users' },
+        { label: 'Activity & Audit Log', desc: 'Track edits, stock moves, COD & logins', href: 'audit-log.php', icon: '📜', perm: 'manage_users' },
         { label: 'Company Settings', desc: 'Store logo, address & invoice footer', href: 'settings.php', icon: '⚙️', perm: 'manage_settings' },
+        { label: 'My Profile & Password', desc: 'Update your name, email & staff password', href: 'profile.php', icon: '🔐', perm: null },
     ];
     return pages.filter(p => !p.perm || canDo(p.perm));
 }
@@ -4705,4 +4925,760 @@ async function saveCourierRateSlabs() {
     } finally {
         if (btn) { btn.disabled = false; btn.textContent = 'Save All Rate Slabs'; }
     }
+}
+
+// ============================================================
+// --- My Profile & Change Password (All Logged-In Staff) ---
+// ============================================================
+function bindProfileEvents() {
+    const detailsForm = document.getElementById('profileDetailsForm');
+    const pwdForm     = document.getElementById('profilePasswordForm');
+    const newPwdInput = document.getElementById('profNewPwd');
+
+    // Show/hide password toggles
+    document.querySelectorAll('.px-pwd-eye').forEach(btn => {
+        btn.addEventListener('click', () => {
+            const targetId = btn.getAttribute('data-target');
+            const inp = targetId ? document.getElementById(targetId) : null;
+            if (!inp) return;
+            inp.type = inp.type === 'password' ? 'text' : 'password';
+            inp.focus();
+        });
+    });
+
+    // Live password strength indicator
+    if (newPwdInput) {
+        newPwdInput.addEventListener('input', () => {
+            const val = newPwdInput.value || '';
+            const box = document.getElementById('pwdStrengthBox');
+            const lbl = document.getElementById('pwdStrengthText');
+            if (!box || !lbl) return;
+
+            let score = 0;
+            if (val.length >= 8) score++;
+            if (/[A-Z]/.test(val) && /[a-z]/.test(val)) score++;
+            if (/[0-9]/.test(val)) score++;
+            if (/[^A-Za-z0-9]/.test(val) || val.length >= 12) score++;
+            if (val.length > 0 && score === 0) score = 1;
+
+            box.setAttribute('data-score', String(score));
+            const labels = ['Enter a new password', 'Weak', 'Fair', 'Good', 'Strong'];
+            lbl.textContent = labels[score] || 'Enter a new password';
+        });
+    }
+
+    if (detailsForm) {
+        detailsForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const name  = (document.getElementById('profName')?.value || '').trim();
+            const email = (document.getElementById('profEmail')?.value || '').trim();
+            const btn   = document.getElementById('btnSaveProfile');
+            if (!name || !email) {
+                showToast('Name and email are required.', 'error');
+                return;
+            }
+            if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+            try {
+                const res = await fetch('api/profile.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'update_profile', name, email }),
+                });
+                const data = await res.json();
+                if (!res.ok || data.status !== 'ok') {
+                    throw new Error(data.error || 'Failed to update profile');
+                }
+                const p = data.profile || {};
+                const dispName = document.getElementById('profDisplayName');
+                const dispEmail = document.getElementById('profDisplayEmail');
+                const bigAv = document.getElementById('profAvatarInitials');
+                if (dispName) dispName.textContent = p.name || name;
+                if (dispEmail) dispEmail.textContent = p.email || email;
+                if (bigAv && p.initials) bigAv.textContent = p.initials;
+
+                // Live-sync Topbar & Sidebar identity pills
+                document.querySelectorAll('.px-top-user-pill .user-store, .px-pop-info strong').forEach(el => {
+                    el.textContent = p.name || name;
+                });
+                document.querySelectorAll('.px-pop-info span').forEach(el => {
+                    el.textContent = p.email || email;
+                });
+                if (p.initials) {
+                    document.querySelectorAll('.px-top-avatar, .px-pop-avatar, .px-rail-avatar').forEach(el => {
+                        el.textContent = p.initials;
+                    });
+                }
+                showToast(data.message || 'Profile updated successfully!', 'success');
+            } catch (err) {
+                showToast(err.message || 'Failed to update profile', 'error');
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = 'Save Profile Changes'; }
+            }
+        });
+    }
+
+    if (pwdForm) {
+        pwdForm.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const current_password = document.getElementById('profCurrentPwd')?.value || '';
+            const new_password     = document.getElementById('profNewPwd')?.value || '';
+            const confirm_password = document.getElementById('profConfirmPwd')?.value || '';
+            const btn              = document.getElementById('btnChangePassword');
+
+            if (new_password.length < 8) {
+                showToast('New password must be at least 8 characters.', 'error');
+                return;
+            }
+            if (new_password !== confirm_password) {
+                showToast('New password and confirmation do not match.', 'error');
+                return;
+            }
+
+            if (btn) { btn.disabled = true; btn.textContent = 'Updating...'; }
+            try {
+                const res = await fetch('api/profile.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        action: 'change_password',
+                        current_password,
+                        new_password,
+                        confirm_password,
+                    }),
+                });
+                const data = await res.json();
+                if (!res.ok || data.status !== 'ok') {
+                    throw new Error(data.error || 'Failed to change password');
+                }
+                if (data.csrf_token) {
+                    window.OMS_CSRF_TOKEN = data.csrf_token;
+                    const meta = document.querySelector('meta[name="csrf-token"]');
+                    if (meta) meta.setAttribute('content', data.csrf_token);
+                }
+                pwdForm.reset();
+                const box = document.getElementById('pwdStrengthBox');
+                const lbl = document.getElementById('pwdStrengthText');
+                if (box) box.removeAttribute('data-score');
+                if (lbl) lbl.textContent = 'Enter a new password';
+                showToast(data.message || 'Password updated successfully!', 'success');
+            } catch (err) {
+                showToast(err.message || 'Failed to change password', 'error');
+            } finally {
+                if (btn) { btn.disabled = false; btn.textContent = 'Update Password'; }
+            }
+        });
+    }
+}
+
+async function loadMyProfile() {
+    try {
+        const res = await fetch('api/profile.php');
+        const data = await res.json();
+        if (!res.ok || data.status !== 'ok' || !data.profile) return;
+        const p = data.profile;
+        const lastLoginEl = document.getElementById('profLastLogin');
+        if (lastLoginEl) {
+            lastLoginEl.textContent = 'Last login: ' + (p.last_login_at ? p.last_login_at : 'Current session');
+        }
+    } catch (e) {}
+}
+
+// ============================================================
+// --- Warehouse Barcode Scanner Quick-Pack & Dispatch Mode ---
+// ============================================================
+const scanState = {
+    mode: 'packing',
+    soundOn: true,
+    successCount: 0,
+    alertCount: 0,
+    sessionLog: [],
+    scannedIds: [],
+};
+
+function playScanTone(type) {
+    if (!scanState.soundOn) return;
+    try {
+        const AudioCtx = window.AudioContext || window.webkitAudioContext;
+        if (!AudioCtx) return;
+        const ctx = new AudioCtx();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+
+        if (type === 'ok') {
+            osc.type = 'sine';
+            osc.frequency.setValueAtTime(880, ctx.currentTime);
+            osc.frequency.setValueAtTime(1180, ctx.currentTime + 0.07);
+            gain.gain.setValueAtTime(0.14, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.23);
+        } else if (type === 'warn') {
+            osc.type = 'triangle';
+            osc.frequency.setValueAtTime(520, ctx.currentTime);
+            gain.gain.setValueAtTime(0.14, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.2);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.21);
+        } else {
+            osc.type = 'sawtooth';
+            osc.frequency.setValueAtTime(220, ctx.currentTime);
+            gain.gain.setValueAtTime(0.16, ctx.currentTime);
+            gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.32);
+            osc.start();
+            osc.stop(ctx.currentTime + 0.34);
+        }
+    } catch (e) {}
+}
+
+function bindScanPackEvents() {
+    const form = document.getElementById('scanPackForm');
+    const input = document.getElementById('scanBarcodeInput');
+    const keepFocusCb = document.getElementById('scanKeepFocus');
+    const soundBtn = document.getElementById('btnToggleScanSound');
+    const modeLabels = {
+        packing: 'Packing',
+        ready_to_dispatch: 'Ready to Dispatch',
+        dispatched: 'Dispatched',
+        verify: 'Verify Only (No Status Change)',
+    };
+
+    const refocusScanner = () => {
+        if (keepFocusCb && keepFocusCb.checked && input && document.activeElement !== input) {
+            if (!document.getElementById('cmdPaletteModal')?.classList.contains('hidden')) return;
+            input.focus();
+        }
+    };
+
+    document.querySelectorAll('#scanModeTabs .subtab-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('#scanModeTabs .subtab-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            scanState.mode = btn.dataset.scanmode || 'packing';
+            const hint = document.getElementById('scanStatusHint');
+            if (hint) {
+                hint.innerHTML = `Scanner Ready &mdash; Next scan will mark order as <strong>${escapeHtml(modeLabels[scanState.mode] || scanState.mode)}</strong>`;
+            }
+            refocusScanner();
+        });
+    });
+
+    if (soundBtn) {
+        soundBtn.addEventListener('click', () => {
+            scanState.soundOn = !scanState.soundOn;
+            const lbl = document.getElementById('scanSoundLabel');
+            if (lbl) lbl.textContent = scanState.soundOn ? 'Sound: ON' : 'Sound: OFF';
+            refocusScanner();
+        });
+    }
+
+    document.getElementById('btnBatchPrintScanned')?.addEventListener('click', () => {
+        if (!scanState.scannedIds.length) return;
+        window.open(`print-label.php?ids=${encodeURIComponent(scanState.scannedIds.join(','))}`, '_blank');
+    });
+
+    // Keep USB/Bluetooth scanner focus locked on the input box
+    document.addEventListener('click', (e) => {
+        if (!document.getElementById('scanPackForm')) return;
+        if (e.target.closest('button, a, input, select, textarea')) return;
+        refocusScanner();
+    });
+
+    if (form && input) {
+        input.focus();
+        form.addEventListener('submit', async (e) => {
+            e.preventDefault();
+            const code = input.value.trim();
+            if (!code) return;
+
+            input.value = '';
+            input.disabled = true;
+
+            try {
+                const res = await fetch('api/scan_pack.php', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ code, mode: scanState.mode }),
+                });
+                const data = await res.json();
+
+                if (res.status === 409 && data.order) {
+                    scanState.alertCount++;
+                    playScanTone('error');
+                    renderScannedOrderCard(data.order, 'danger', data.error);
+                    appendScanSessionLog(data.order, 'danger', data.error);
+                } else if (!res.ok || data.status !== 'ok') {
+                    scanState.alertCount++;
+                    playScanTone('error');
+                    renderScanNotFound(code, data.error || 'Barcode not found');
+                    appendScanSessionLog({ order_number: code, customer_name: 'Not Found' }, 'danger', data.error || 'Not Found');
+                } else {
+                    const o = data.order;
+                    const tone = data.outcome === 'duplicate' ? 'warn' : 'ok';
+                    if (tone === 'ok') scanState.successCount++;
+                    else scanState.alertCount++;
+                    playScanTone(tone);
+                    renderScannedOrderCard(o, tone === 'ok' ? 'success' : 'warn', data.message);
+                    appendScanSessionLog(o, tone === 'ok' ? 'success' : 'warn', data.message);
+
+                    const oid = Number(o.id);
+                    if (oid > 0 && !scanState.scannedIds.includes(oid)) {
+                        scanState.scannedIds.unshift(oid);
+                    }
+                    if (document.getElementById('scanAutoPrint')?.checked && oid > 0) {
+                        window.open(`print-label.php?id=${oid}`, '_blank');
+                    }
+                }
+            } catch (err) {
+                scanState.alertCount++;
+                playScanTone('error');
+                showToast('Scanner network error', 'error');
+            } finally {
+                document.getElementById('scanStatSuccess').textContent = String(scanState.successCount);
+                document.getElementById('scanStatAlerts').textContent  = String(scanState.alertCount);
+                const bpBtn = document.getElementById('btnBatchPrintScanned');
+                if (bpBtn) {
+                    bpBtn.classList.toggle('hidden', scanState.scannedIds.length === 0);
+                    bpBtn.textContent = `Batch Print Labels (${scanState.scannedIds.length})`;
+                }
+                input.disabled = false;
+                input.focus();
+            }
+        });
+    }
+}
+
+function renderScanNotFound(code, errorMsg) {
+    const body = document.getElementById('scanResultBody');
+    const acts = document.getElementById('scanCardQuickActions');
+    if (acts) acts.innerHTML = '';
+    if (!body) return;
+    body.innerHTML = `
+        <div class="px-scan-banner is-danger">
+            <strong>&#9888; Scan Rejected</strong>
+            <span>${escapeHtml(errorMsg)}</span>
+        </div>
+        <div style="padding:18px 4px 6px; font-size:13px; color:#64748b;">
+            Scanned value: <code style="font-family:var(--font-mono); color:#111317; font-weight:700;">${escapeHtml(code)}</code>
+        </div>
+    `;
+}
+
+function renderScannedOrderCard(o, tone, message) {
+    const body = document.getElementById('scanResultBody');
+    const acts = document.getElementById('scanCardQuickActions');
+    if (!body) return;
+
+    const items = Array.isArray(o.items) ? o.items : [];
+    const isCod = o.payment_method === 'cod' && Number(o.cod_amount || 0) > 0;
+    const canUndo = tone === 'success' && o.previous_status && o.previous_status !== o.status;
+
+    if (acts) {
+        acts.innerHTML = `
+            <a href="print-label.php?id=${o.id}" target="_blank" class="btn btn-outline-primary btn-sm">4&times;6 Label</a>
+            <a href="print-invoice.php?id=${o.id}" target="_blank" class="btn btn-clean-ghost btn-sm" style="height:32px;">Invoice</a>
+            ${canUndo ? `<button type="button" class="btn btn-clean-ghost btn-sm" style="height:32px; color:#dc2626 !important;" onclick="undoScannedStatus(${o.id}, '${escapeHtml(o.previous_status)}')">Undo</button>` : ''}
+        `;
+    }
+
+    const bannerTitle = tone === 'success'
+        ? '&#10003; Scan Confirmed'
+        : (tone === 'warn' ? '&#9888; Duplicate / Already Updated' : '&#9888; STOP — Order Blocked');
+
+    body.innerHTML = `
+        <div class="px-scan-banner is-${tone}">
+            <strong>${bannerTitle}</strong>
+            <span>${escapeHtml(message)}</span>
+        </div>
+
+        <div class="px-scan-order-meta">
+            <div>
+                <div class="px-scan-order-num">${escapeHtml(o.order_number)}</div>
+                <div class="muted" style="font-size:12px;">
+                    AWB: <strong>${escapeHtml(o.tracking_number || 'Not Assigned')}</strong> &bull;
+                    Courier: <strong>${escapeHtml(o.courier_name || 'Unassigned')}</strong>
+                </div>
+            </div>
+            <div style="text-align:right;">
+                <span class="status-pill status-${escapeHtml(o.status)}">${escapeHtml(String(o.status || '').replace(/_/g, ' '))}</span>
+                <div style="font-family:var(--font-mono); font-size:14px; font-weight:800; margin-top:4px; color:${isCod ? '#ff5a00' : '#15803d'};">
+                    ${isCod ? 'COD Rs. ' + formatMoney(o.cod_amount) : 'PREPAID (Rs. ' + formatMoney(o.total_amount) + ')'}
+                </div>
+            </div>
+        </div>
+
+        <div class="px-scan-cust-box">
+            <strong>${escapeHtml(o.customer_name)}</strong> &bull; ${escapeHtml(o.customer_phone)}
+            <div class="muted" style="font-size:12px; margin-top:2px;">
+                ${escapeHtml(o.shipping_address || '')} &mdash; <strong>${escapeHtml(o.city_name || '')}</strong>
+            </div>
+            ${o.notes ? `<div style="margin-top:6px; font-size:12px; color:#b45309; font-weight:700;">Note: ${escapeHtml(o.notes)}</div>` : ''}
+        </div>
+
+        <div class="px-scan-items-box">
+            <div class="px-scan-items-title">Packing Checklist (${items.length} line item${items.length === 1 ? '' : 's'})</div>
+            ${items.map(it => `
+                <div class="px-scan-item-row">
+                    <span class="px-scan-qty-badge">${it.quantity}&times;</span>
+                    <div style="flex:1; min-width:0;">
+                        <strong>${escapeHtml(it.product_name)}</strong>
+                        ${it.variant_label ? `<span class="px-kpi-pill px-pill-orange" style="margin-left:6px;">${escapeHtml(it.variant_label)}</span>` : ''}
+                        <div class="muted" style="font-size:11px; font-family:var(--font-mono);">${escapeHtml(it.sku || '')}</div>
+                    </div>
+                </div>
+            `).join('')}
+        </div>
+    `;
+}
+
+function appendScanSessionLog(o, tone, message) {
+    const now = new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    scanState.sessionLog.unshift({
+        time: now,
+        order_number: o.order_number || '-',
+        customer_name: o.customer_name || '-',
+        tone,
+        message,
+    });
+    if (scanState.sessionLog.length > 40) scanState.sessionLog.pop();
+
+    const logEl = document.getElementById('scanSessionLog');
+    const subEl = document.getElementById('scanLogSub');
+    if (subEl) subEl.textContent = `${scanState.sessionLog.length} scan(s) this session`;
+    if (!logEl) return;
+
+    logEl.innerHTML = scanState.sessionLog.map(item => `
+        <div class="px-scan-log-item is-${item.tone}">
+            <div style="min-width:0;">
+                <div style="display:flex; align-items:center; gap:7px;">
+                    <strong style="font-family:var(--font-mono); font-size:12.5px;">${escapeHtml(item.order_number)}</strong>
+                    <span class="muted" style="font-size:11px;">${escapeHtml(item.time)}</span>
+                </div>
+                <div style="font-size:12px; color:#334155; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">
+                    ${escapeHtml(item.customer_name)} &mdash; <span class="muted">${escapeHtml(item.message)}</span>
+                </div>
+            </div>
+        </div>
+    `).join('');
+}
+
+async function undoScannedStatus(orderId, previousStatus) {
+    try {
+        const res = await fetch('api/scan_pack.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'undo', order_id: orderId, previous_status: previousStatus }),
+        });
+        const data = await res.json();
+        if (!res.ok || data.status !== 'ok') throw new Error(data.error || 'Undo failed');
+        showToast(data.message || 'Status reverted.', 'success');
+        document.getElementById('scanBarcodeInput')?.focus();
+    } catch (err) {
+        showToast(err.message || 'Failed to undo scan', 'error');
+    }
+}
+
+// ============================================================
+// --- Operating Expenses Tracker & True Net Profit ---
+// ============================================================
+let cachedExpenses = [];
+
+function bindExpensesEvents() {
+    const closeMod = () => document.getElementById('expenseFormModal')?.classList.add('hidden');
+    document.getElementById('btnOpenExpenseModal')?.addEventListener('click', () => openExpenseModal(null));
+    document.getElementById('btnCloseExpenseModal')?.addEventListener('click', closeMod);
+    document.getElementById('btnCancelExpenseModal')?.addEventListener('click', closeMod);
+    document.getElementById('expenseModalBackdrop')?.addEventListener('click', closeMod);
+
+    document.getElementById('expSearchInput')?.addEventListener('input', debounce(loadExpenses, 300));
+    document.getElementById('expCategoryFilter')?.addEventListener('change', loadExpenses);
+    document.getElementById('expFromDate')?.addEventListener('change', loadExpenses);
+    document.getElementById('expToDate')?.addEventListener('change', loadExpenses);
+    document.getElementById('btnResetExpFilters')?.addEventListener('click', () => {
+        document.getElementById('expSearchInput').value = '';
+        document.getElementById('expCategoryFilter').value = '';
+        document.getElementById('expFromDate').value = '';
+        document.getElementById('expToDate').value = '';
+        loadExpenses();
+    });
+
+    document.getElementById('expenseForm')?.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const btn = document.getElementById('btnSaveExpense');
+        const payload = {
+            id: parseInt(document.getElementById('expId')?.value || '0', 10),
+            expense_date: document.getElementById('expDate')?.value || '',
+            category: document.getElementById('expCategory')?.value || 'other',
+            title: (document.getElementById('expTitle')?.value || '').trim(),
+            amount: parseFloat(document.getElementById('expAmount')?.value || '0'),
+            payment_method: document.getElementById('expPayMethod')?.value || 'cash',
+            reference_no: (document.getElementById('expRef')?.value || '').trim(),
+            notes: (document.getElementById('expNotes')?.value || '').trim(),
+        };
+        if (!payload.title || !(payload.amount > 0)) {
+            showToast('Please enter a description and valid amount.', 'error');
+            return;
+        }
+        if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+        try {
+            const res = await fetch('api/expenses.php', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(payload),
+            });
+            const data = await res.json();
+            if (!res.ok || data.status !== 'success') throw new Error(data.error || 'Failed to save expense');
+            closeMod();
+            showToast(data.message || 'Expense saved!', 'success');
+            loadExpenses();
+        } catch (err) {
+            showToast(err.message || 'Failed to save expense', 'error');
+        } finally {
+            if (btn) { btn.disabled = false; btn.textContent = 'Save Expense'; }
+        }
+    });
+}
+
+function openExpenseModal(expId) {
+    const modal = document.getElementById('expenseFormModal');
+    const titleEl = document.getElementById('expenseModalTitle');
+    const form = document.getElementById('expenseForm');
+    if (!modal || !form) return;
+    form.reset();
+
+    if (expId) {
+        const row = cachedExpenses.find(x => Number(x.id) === Number(expId));
+        if (row) {
+            if (titleEl) titleEl.textContent = 'Edit Operating Expense';
+            document.getElementById('expId').value = row.id;
+            document.getElementById('expDate').value = row.expense_date || '';
+            document.getElementById('expCategory').value = row.category || 'other';
+            document.getElementById('expTitle').value = row.title || '';
+            document.getElementById('expAmount').value = row.amount || '';
+            document.getElementById('expPayMethod').value = row.payment_method || 'cash';
+            document.getElementById('expRef').value = row.reference_no || '';
+            document.getElementById('expNotes').value = row.notes || '';
+        }
+    } else {
+        if (titleEl) titleEl.textContent = 'Record Operating Expense';
+        document.getElementById('expId').value = '0';
+        document.getElementById('expDate').value = new Date().toISOString().slice(0, 10);
+    }
+    modal.classList.remove('hidden');
+}
+
+async function loadExpenses() {
+    const tbody = document.getElementById('expensesTableBody');
+    if (!tbody) return;
+
+    const params = new URLSearchParams();
+    const q = (document.getElementById('expSearchInput')?.value || '').trim();
+    const cat = document.getElementById('expCategoryFilter')?.value || '';
+    const fromDate = document.getElementById('expFromDate')?.value || '';
+    const toDate = document.getElementById('expToDate')?.value || '';
+    if (q) params.set('q', q);
+    if (cat) params.set('category', cat);
+    if (fromDate) params.set('from_date', fromDate);
+    if (toDate) params.set('to_date', toDate);
+
+    try {
+        const res = await fetch(`api/expenses.php?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok || data.status !== 'success') throw new Error(data.error || 'Failed to load expenses');
+
+        const k = data.kpis || {};
+        const cats = data.categories || {};
+        cachedExpenses = data.expenses || [];
+
+        document.getElementById('expKpiTotal').textContent = 'Rs. ' + formatMoney(k.total_expenses || 0);
+        document.getElementById('expKpiCount').textContent = `${k.expense_count || 0} records in period`;
+        document.getElementById('expKpiAds').textContent = 'Rs. ' + formatMoney(k.marketing_ads || 0);
+        document.getElementById('expKpiGross').textContent = 'Rs. ' + formatMoney(k.gross_profit || 0);
+        const trueNetEl = document.getElementById('expKpiTrueNet');
+        if (trueNetEl) {
+            const val = Number(k.true_net_profit || 0);
+            trueNetEl.textContent = (val < 0 ? '-Rs. ' : 'Rs. ') + formatMoney(Math.abs(val));
+            trueNetEl.style.color = val < 0 ? '#dc2626' : '#15803d';
+        }
+
+        const chipsEl = document.getElementById('expCategoryChips');
+        if (chipsEl) {
+            const bd = data.breakdown || [];
+            chipsEl.innerHTML = bd.length
+                ? bd.map(b => `
+                    <span class="px-perm-chip">
+                        <strong>${escapeHtml(b.label)}</strong>
+                        <span style="font-family:var(--font-mono); color:#ff5a00; font-weight:800;">Rs. ${formatMoney(b.total)}</span>
+                        <span class="muted">(${b.cnt})</span>
+                    </span>
+                `).join('')
+                : '<span class="muted" style="font-size:12.5px;">No operating expenses recorded for this period yet.</span>';
+        }
+
+        tbody.innerHTML = cachedExpenses.length
+            ? cachedExpenses.map(e => `
+                <tr>
+                    <td style="font-family:var(--font-mono); font-size:12px; color:#64748b;">${escapeHtml(e.expense_date)}</td>
+                    <td>
+                        <strong>${escapeHtml(e.title)}</strong>
+                        <div class="cust-meta-sub">
+                            ${e.reference_no ? `Ref: <code>${escapeHtml(e.reference_no)}</code> &bull; ` : ''}
+                            ${e.notes ? escapeHtml(e.notes) : `Logged by ${escapeHtml(e.created_by_name || 'Staff')}`}
+                        </div>
+                    </td>
+                    <td><span class="px-kpi-pill px-pill-orange">${escapeHtml(cats[e.category] || e.category)}</span></td>
+                    <td style="text-transform:capitalize; font-size:12.5px; color:#475569;">${escapeHtml(String(e.payment_method || '').replace(/_/g, ' '))}</td>
+                    <td style="text-align:right; font-family:var(--font-mono); font-weight:800; color:#dc2626;">Rs. ${formatMoney(e.amount)}</td>
+                    <td style="text-align:center;">
+                        <div class="table-action-group">
+                            <button type="button" class="btn btn-edit-pill btn-action-icon-only" onclick="openExpenseModal(${e.id})" title="Edit Expense">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+                            </button>
+                            <button type="button" class="btn btn-delete-pill btn-action-icon-only" onclick="deleteExpense(${e.id})" title="Delete Expense">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>
+                            </button>
+                        </div>
+                    </td>
+                </tr>
+            `).join('')
+            : '<tr><td colspan="6" class="empty-cell">No operating expenses found. Click <strong>+ Record Expense</strong> to add ads, packaging, or salaries.</td></tr>';
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
+    }
+}
+
+async function deleteExpense(id) {
+    if (!confirm('Delete this operating expense record?')) return;
+    try {
+        const res = await fetch(`api/expenses.php?id=${id}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (!res.ok || data.status !== 'success') throw new Error(data.error || 'Failed to delete');
+        showToast('Expense deleted.', 'success');
+        loadExpenses();
+    } catch (err) {
+        showToast(err.message || 'Delete failed', 'error');
+    }
+}
+
+// ============================================================
+// --- Activity & Audit Trail Log Viewer (Admin Only) ---
+// ============================================================
+let auditUsersLoaded = false;
+
+function bindAuditLogEvents() {
+    document.getElementById('auditSearchInput')?.addEventListener('input', debounce(loadAuditLogs, 300));
+    document.getElementById('auditModuleFilter')?.addEventListener('change', loadAuditLogs);
+    document.getElementById('auditUserFilter')?.addEventListener('change', loadAuditLogs);
+    document.getElementById('auditFromDate')?.addEventListener('change', loadAuditLogs);
+    document.getElementById('btnRefreshAuditLog')?.addEventListener('click', loadAuditLogs);
+    document.getElementById('btnResetAuditFilters')?.addEventListener('click', () => {
+        document.getElementById('auditSearchInput').value = '';
+        document.getElementById('auditModuleFilter').value = '';
+        document.getElementById('auditUserFilter').value = '';
+        document.getElementById('auditFromDate').value = '';
+        loadAuditLogs();
+    });
+}
+
+async function loadAuditLogs() {
+    const tbody = document.getElementById('auditLogTableBody');
+    if (!tbody) return;
+
+    const params = new URLSearchParams();
+    const q = (document.getElementById('auditSearchInput')?.value || '').trim();
+    const mod = document.getElementById('auditModuleFilter')?.value || '';
+    const uid = document.getElementById('auditUserFilter')?.value || '';
+    const fromDate = document.getElementById('auditFromDate')?.value || '';
+    if (q) params.set('q', q);
+    if (mod) params.set('module', mod);
+    if (uid) params.set('user_id', uid);
+    if (fromDate) params.set('from_date', fromDate);
+
+    try {
+        const res = await fetch(`api/audit_log.php?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok || data.status !== 'success') throw new Error(data.error || 'Failed to load audit log');
+
+        const s = data.stats || {};
+        document.getElementById('auditStatTotal').textContent = s.total_events || 0;
+        document.getElementById('auditStatToday').textContent = s.today_events || 0;
+
+        if (!auditUsersLoaded && Array.isArray(data.users)) {
+            const sel = document.getElementById('auditUserFilter');
+            if (sel) {
+                sel.innerHTML = '<option value="">All Staff</option>' + data.users.map(u =>
+                    `<option value="${u.id}">${escapeHtml(u.name)} (${escapeHtml(u.role)})</option>`
+                ).join('');
+            }
+            auditUsersLoaded = true;
+        }
+
+        const modPillMap = {
+            orders: 'px-pill-orange',
+            cod: 'px-pill-green',
+            inventory: 'px-pill-amber',
+            expenses: 'px-pill-red',
+            settings: 'px-pill-neutral',
+            auth: 'px-pill-neutral',
+        };
+        const logs = data.logs || [];
+        tbody.innerHTML = logs.length
+            ? logs.map(l => `
+                <tr>
+                    <td style="font-family:var(--font-mono); font-size:11.5px; color:#64748b; white-space:nowrap;">${escapeHtml(l.created_at || '')}</td>
+                    <td>
+                        <strong>${escapeHtml(l.user_name || 'System')}</strong>
+                        <div class="cust-meta-sub" style="text-transform:capitalize;">${escapeHtml(l.user_role || '')}</div>
+                    </td>
+                    <td>
+                        <span class="px-kpi-pill ${modPillMap[l.module] || 'px-pill-neutral'}" style="text-transform:uppercase; font-size:10px;">
+                            ${escapeHtml(l.module)}
+                        </span>
+                    </td>
+                    <td>
+                        <strong style="font-size:12.5px; text-transform:capitalize;">${escapeHtml(String(l.action || '').replace(/_/g, ' '))}</strong>
+                        ${l.entity_label ? `<div class="cust-meta-sub"><code>${escapeHtml(l.entity_label)}</code></div>` : ''}
+                    </td>
+                    <td style="font-size:12.5px; color:#334155;">${escapeHtml(l.details || '—')}</td>
+                    <td style="font-family:var(--font-mono); font-size:11px; color:#94a3b8;">${escapeHtml(l.ip_address || '-')}</td>
+                </tr>
+            `).join('')
+            : '<tr><td colspan="6" class="empty-cell">No activity logs recorded for these filters yet.</td></tr>';
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="6" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
+    }
+}
+
+// ============================================================
+// --- 1-Click SQL Database Backup Info & Download (Settings) ---
+// ============================================================
+async function loadDbBackupInfo() {
+    const btn = document.getElementById('btnDownloadSqlBackup');
+    if (btn && !btn.dataset.bound) {
+        btn.dataset.bound = '1';
+        btn.addEventListener('click', () => {
+            const csrf = window.OMS_CSRF_TOKEN || '';
+            window.location.href = `api/db_backup.php?download=1&csrf=${encodeURIComponent(csrf)}`;
+            showToast('Generating SQL database backup...', 'success');
+            setTimeout(loadDbBackupInfo, 1800);
+        });
+    }
+    try {
+        const res = await fetch('api/db_backup.php?info=1');
+        const data = await res.json();
+        if (!res.ok || data.status !== 'success') return;
+        const nameEl = document.getElementById('dbInfoName');
+        const tblEl  = document.getElementById('dbInfoTables');
+        const sizeEl = document.getElementById('dbInfoSize');
+        const lastEl = document.getElementById('dbInfoLastBackup');
+        if (nameEl) nameEl.textContent = data.database || 'oms';
+        if (tblEl)  tblEl.textContent = `${data.table_count || 0} tables · ~${data.approx_rows || 0} rows`;
+        if (sizeEl) sizeEl.textContent = `${Number(data.size_mb || 0).toFixed(2)} MB`;
+        if (lastEl) {
+            lastEl.textContent = data.last_backup
+                ? `${data.last_backup.created_at} (${data.last_backup.user_name})`
+                : 'Never exported';
+        }
+    } catch (e) {}
 }

@@ -29,7 +29,8 @@
                         </div>
                         <div class="order-list-cta-col">
                             <button type="button" class="btn btn-add-order-hero" id="btnToggleReturnForm">
-                                &#8617; Process New Return / RTO
+                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+                                <span>Process Return / RTO</span>
                             </button>
                         </div>
                     </div>
@@ -132,7 +133,8 @@
                                         <input type="text" id="retNotes" class="input" placeholder="Optional parcel condition / exchange notes...">
                                     </div>
                                     <button type="submit" class="btn btn-save-dark" id="btnSubmitReturn">
-                                        &#10003; Confirm Return &amp; Update Stock
+                                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>
+                                        <span>Confirm Return &amp; Update Stock</span>
                                     </button>
                                 </div>
                             </form>

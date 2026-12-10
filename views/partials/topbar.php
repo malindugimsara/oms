@@ -5,15 +5,19 @@
                 'orders'             => 'Orders',
                 'returns'            => 'Orders',
                 'cod-reconciliation' => 'Orders',
+                'expenses'           => 'Orders',
                 'products'           => 'Catalog',
                 'inventory'          => 'Catalog',
                 'customers'          => 'Catalog',
                 'dispatch'           => 'Logistics',
+                'scan-pack'          => 'Logistics',
                 'rate-calc'          => 'Logistics',
                 'reports'            => 'Reports',
                 'users'              => 'Setting',
+                'audit-log'          => 'Setting',
                 'courier-rates'      => 'Setting',
                 'settings'           => 'Setting',
+                'profile'            => 'Account',
             ];
             $topSectionLabel = $topSectionMap[$pageKey ?? 'dashboard'] ?? 'Workspace';
             ?>
@@ -70,6 +74,7 @@
                                 </div>
                             </div>
                             <div class="px-pop-list">
+                                <a href="profile.php" class="px-pop-item">My Profile &amp; Password</a>
                                 <?php if (hasPermission('manage_settings')): ?>
                                 <a href="settings.php" class="px-pop-item">Company Settings</a>
                                 <?php endif; ?>

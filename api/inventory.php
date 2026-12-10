@@ -194,6 +194,7 @@ if ($method === 'POST') {
         ]);
 
         $pdo->commit();
+        logAudit($pdo, 'inventory', 'stock_' . $movementType, 'product', $productId, (string) $product['name'], sprintf('Qty change %+d -> New balance: %d (%s)', $qtyChange, $newStock, $note !== '' ? $note : $movementType), $authUser);
         echo json_encode([
             'status'        => 'success',
             'message'       => "Stock updated for {$product['name']} (New Stock: {$newStock}).",

@@ -30,6 +30,7 @@ if (!is_array($input) || empty($input['order_id'])) {
 try {
     $service = new OrderService($pdo);
     $result  = $service->updateOrder((int) $input['order_id'], $input);
+    logAudit($pdo, 'orders', 'order_edited', 'order', (int) $input['order_id'], (string) ($result['order_number'] ?? ('Order #' . (int) $input['order_id'])), 'Order items/details updated — Total Rs. ' . number_format((float) ($result['total_amount'] ?? 0), 2), $authUser);
 
     echo json_encode([
         'status'  => 'success',

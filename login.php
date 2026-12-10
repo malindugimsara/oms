@@ -17,10 +17,13 @@ $error = '';
 $email = '';
 
 if ($_SERVER['REQUEST_METHOD'] === 'POST') {
-    $email    = trim((string) ($_POST['email'] ?? ''));
-    $password = (string) ($_POST['password'] ?? '');
+    $email     = trim((string) ($_POST['email'] ?? ''));
+    $password  = (string) ($_POST['password'] ?? '');
+    $csrfInput = (string) ($_POST['csrf_token'] ?? '');
 
-    if ($email === '' || $password === '') {
+    if (!verifyCsrfToken($csrfInput)) {
+        $error = 'Security token expired. Please refresh the page and try again.';
+    } elseif ($email === '' || $password === '') {
         $error = 'Please enter both email and password.';
     } else {
         $stmt = $pdo->prepare('
@@ -38,6 +41,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $error = 'Your account is deactivated. Contact your Administrator.';
         } else {
             session_regenerate_id(true);
+            regenerateCsrfToken();
             $_SESSION['oms_user'] = [
                 'id'         => (int) $user['id'],
                 'company_id' => (int) $user['company_id'],
@@ -47,6 +51,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ];
 
             $pdo->prepare('UPDATE users SET last_login_at = NOW() WHERE id = ?')->execute([(int) $user['id']]);
+            logAudit($pdo, 'auth', 'user_login', 'user', (int) $user['id'], $user['email'], 'Staff signed in as ' . getRoleLabel((string) $user['role']), $_SESSION['oms_user']);
 
             $next = trim((string) ($_GET['next'] ?? $_POST['next'] ?? ''));
             if ($next !== '' && strpos($next, '//') === false && strpos($next, 'login.php') === false) {
@@ -511,6 +516,7 @@ $storeLogo = $companySettings['logo_path'] ?? 'assets/img/hetxa-logo.png';
             <?php endif; ?>
 
             <form method="POST" id="omsLoginForm" novalidate>
+                <input type="hidden" name="csrf_token" value="<?= htmlspecialchars(getCsrfToken()) ?>">
                 <input type="hidden" name="next" value="<?= htmlspecialchars($_GET['next'] ?? $_POST['next'] ?? '') ?>">
 
                 <div class="pill-field">

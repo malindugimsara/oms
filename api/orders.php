@@ -160,12 +160,14 @@ if ($method === 'POST') {
             foreach ($input['order_ids'] as $oid) {
                 $updated[] = $service->updateStatus((int) $oid, $newStatus, $remark);
             }
+            logAudit($pdo, 'orders', 'bulk_status_update', 'order', implode(',', array_slice($input['order_ids'], 0, 10)), count($updated) . ' orders', "Bulk updated status to {$newStatus}", $authUser);
             echo json_encode(['status' => 'success', 'updated_count' => count($updated)], JSON_PRETTY_PRINT);
             exit;
         }
 
         $orderId = (int) ($input['order_id'] ?? 0);
         $result  = $service->updateStatus($orderId, $newStatus, $remark);
+        logAudit($pdo, 'orders', 'status_updated', 'order', $orderId, (string) ($result['order_number'] ?? ('Order #' . $orderId)), "Status changed to {$newStatus}" . ($remark !== '' ? " ({$remark})" : ''), $authUser);
         echo json_encode(['status' => 'success', 'data' => $result], JSON_PRETTY_PRINT);
     } catch (InvalidArgumentException $e) {
         http_response_code(400);

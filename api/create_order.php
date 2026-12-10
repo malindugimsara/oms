@@ -30,6 +30,7 @@ if (!is_array($input)) {
 try {
     $service = new OrderService($pdo);
     $result  = $service->createOrder($input);
+    logAudit($pdo, 'orders', 'order_created', 'order', $result['order_id'] ?? null, (string) ($result['order_number'] ?? 'New Order'), 'Total Rs. ' . number_format((float) ($result['total_amount'] ?? 0), 2), $authUser);
 
     http_response_code(201);
     echo json_encode([

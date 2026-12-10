@@ -169,7 +169,27 @@ try {
 
     $grossRevenue  = max(0.0, (float) $pRow['item_revenue'] - $totalDiscount);
     $totalCogs     = (float) $pRow['total_cogs'];
-    $netProfit     = round($grossRevenue - $totalCogs, 2);
+    $grossProfit   = round($grossRevenue - $totalCogs, 2);
+
+    // Deduct operating expenses for true Net Profit
+    $expDateCond = '';
+    if ($period === 'today') {
+        $expDateCond = ' AND expense_date = CURDATE()';
+    } elseif ($period === '7days') {
+        $expDateCond = ' AND expense_date >= (CURDATE() - INTERVAL 7 DAY)';
+    } elseif ($period === 'month') {
+        $expDateCond = ' AND YEAR(expense_date) = YEAR(CURDATE()) AND MONTH(expense_date) = MONTH(CURDATE())';
+    }
+    $totalExpenses = 0.0;
+    try {
+        $expStmt = $pdo->prepare("SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE company_id = ? {$expDateCond}");
+        $expStmt->execute([$companyId]);
+        $totalExpenses = round((float) $expStmt->fetchColumn(), 2);
+    } catch (Throwable $e) {
+        $totalExpenses = 0.0;
+    }
+
+    $netProfit     = round($grossProfit - $totalExpenses, 2);
     $profitMargin  = $grossRevenue > 0 ? round(($netProfit / $grossRevenue) * 100, 1) : 0.0;
 
     $lowStockCount = (int) $pdo->query("SELECT COUNT(*) FROM products WHERE company_id = {$companyId} AND (stock_qty - reserved_qty) <= low_stock_threshold")->fetchColumn();
@@ -196,6 +216,8 @@ try {
         'profit'        => [
             'gross_revenue'      => round($grossRevenue, 2),
             'total_cogs'         => round($totalCogs, 2),
+            'gross_profit'       => $grossProfit,
+            'total_expenses'     => $totalExpenses,
             'net_profit'         => $netProfit,
             'profit_margin_pct'  => $profitMargin,
             'low_stock_count'    => $lowStockCount,

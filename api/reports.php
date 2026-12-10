@@ -113,14 +113,35 @@ try {
             );
         }
 
+        // Fetch operating expenses for the same date range
+        $expW = ['company_id = ?'];
+        $expP = [$companyId];
+        if (!empty($fromDate)) {
+            $expW[] = 'expense_date >= ?';
+            $expP[] = $fromDate;
+        }
+        if (!empty($toDate)) {
+            $expW[] = 'expense_date <= ?';
+            $expP[] = $toDate;
+        }
+        $totExpenses = 0.0;
+        try {
+            $eStmt = $pdo->prepare('SELECT COALESCE(SUM(amount), 0) FROM expenses WHERE ' . implode(' AND ', $expW));
+            $eStmt->execute($expP);
+            $totExpenses = round((float) $eStmt->fetchColumn(), 2);
+        } catch (Throwable $e) {
+            $totExpenses = 0.0;
+        }
+        $trueNetProfit = round($totProf - $totExpenses, 2);
+
         echo json_encode([
             'status' => 'success',
             'type'   => 'profit_loss',
             'kpis'   => [
                 ['label' => 'NET SALES REVENUE', 'value' => round($totSales, 2), 'is_money' => true],
-                ['label' => 'TOTAL COST (COGS)', 'value' => round($totCogs, 2), 'is_money' => true],
-                ['label' => 'NET PROFIT', 'value' => round($totProf, 2), 'is_money' => true],
-                ['label' => 'AVG PROFIT MARGIN', 'value' => ($totSales > 0 ? round(($totProf / $totSales) * 100, 1) : 0) . '%', 'is_money' => false],
+                ['label' => 'GROSS PROFIT (AFTER COGS)', 'value' => round($totProf, 2), 'is_money' => true],
+                ['label' => 'OPERATING EXPENSES', 'value' => $totExpenses, 'is_money' => true],
+                ['label' => 'TRUE NET PROFIT', 'value' => $trueNetProfit, 'is_money' => true],
             ],
             'rows'   => $rows,
         ], JSON_PRETTY_PRINT);

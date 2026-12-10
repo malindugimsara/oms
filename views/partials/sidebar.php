@@ -1,15 +1,15 @@
         <?php
         $pk = $pageKey ?? 'dashboard';
         $activeGroup = 'overview';
-        if (in_array($pk, ['create-order', 'orders', 'returns', 'cod-reconciliation'], true)) {
+        if (in_array($pk, ['create-order', 'orders', 'returns', 'cod-reconciliation', 'expenses'], true)) {
             $activeGroup = 'orders';
         } elseif (in_array($pk, ['products', 'inventory', 'customers'], true)) {
             $activeGroup = 'catalog';
-        } elseif (in_array($pk, ['dispatch', 'rate-calc'], true)) {
+        } elseif (in_array($pk, ['dispatch', 'scan-pack', 'rate-calc'], true)) {
             $activeGroup = 'logistics';
         } elseif ($pk === 'reports') {
             $activeGroup = 'reports';
-        } elseif (in_array($pk, ['users', 'courier-rates', 'settings'], true)) {
+        } elseif (in_array($pk, ['users', 'audit-log', 'courier-rates', 'settings'], true)) {
             $activeGroup = 'admin';
         }
         $storeNameClean = trim((string) ($companySettings['name'] ?? 'Hetxa'));
@@ -119,6 +119,7 @@
                             <?php endif; ?>
                             <?php if (hasPermission('manage_payments')): ?>
                             <a href="cod-reconciliation.php" class="px-sub-item <?= $pk === 'cod-reconciliation' ? 'active' : '' ?>">Payments &amp; COD</a>
+                            <a href="expenses.php" class="px-sub-item <?= $pk === 'expenses' ? 'active' : '' ?>">Expenses &amp; Profit</a>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -160,6 +161,9 @@
                             <?php if (hasPermission('dispatch_orders')): ?>
                             <a href="dispatch.php" class="px-sub-item <?= $pk === 'dispatch' ? 'active' : '' ?>">Dispatch &amp; Manifest</a>
                             <?php endif; ?>
+                            <?php if (hasPermission('update_order_status')): ?>
+                            <a href="scan-pack.php" class="px-sub-item <?= $pk === 'scan-pack' ? 'active' : '' ?>">Scan &amp; Pack</a>
+                            <?php endif; ?>
                             <a href="rate-calculator.php" class="px-sub-item <?= $pk === 'rate-calc' ? 'active' : '' ?>">Rate Calculator</a>
                         </div>
                     </div>
@@ -193,6 +197,7 @@
                         <div class="px-acc-body">
                             <?php if (hasPermission('manage_users')): ?>
                             <a href="users.php" class="px-sub-item <?= $pk === 'users' ? 'active' : '' ?>">Users &amp; Roles</a>
+                            <a href="audit-log.php" class="px-sub-item <?= $pk === 'audit-log' ? 'active' : '' ?>">Activity &amp; Audit Log</a>
                             <?php endif; ?>
                             <?php if (hasPermission('manage_settings')): ?>
                             <a href="courier-rates.php" class="px-sub-item <?= $pk === 'courier-rates' ? 'active' : '' ?>">Courier Rate Slabs</a>
@@ -214,6 +219,10 @@
                     </div>
                 </div>
                 <div class="px-pop-list">
+                    <a href="profile.php" class="px-pop-item">
+                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                        <span>My Profile &amp; Password</span>
+                    </a>
                     <?php if (hasPermission('manage_settings')): ?>
                     <a href="settings.php" class="px-pop-item">
                         <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>

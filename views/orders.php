@@ -78,6 +78,14 @@
                         </div>
 
                         <div class="filter-bar-right">
+                            <button type="button" class="btn btn-outline-primary" id="btnOrdersBatchLabels" title="Batch print 4x6 thermal labels for selected (or all visible) orders">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+                                <span id="btnOrdersBatchLabelsTxt">Batch Labels</span>
+                            </button>
+                            <button type="button" class="btn btn-clean-ghost" id="btnOrdersBatchInvoices" title="Batch print A4/PDF invoices for selected (or all visible) orders">
+                                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+                                <span id="btnOrdersBatchInvoicesTxt">Batch Invoices</span>
+                            </button>
                             <button type="button" class="btn btn-reset-filters" id="btnResetOrderFilters" title="Reset all filters">
                                 <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></svg>
                                 <span>Reset</span>
@@ -100,20 +108,32 @@
                         <div id="ordersListPane">
                             <!-- Table View -->
                             <div class="card orders-table-card" id="ordersTableCard">
+                                <div class="px-batch-bar hidden" id="ordersBatchBar">
+                                    <div class="px-batch-bar-left">
+                                        <span class="px-batch-count" id="ordersSelectedCountBadge">0 selected</span>
+                                        <span class="muted" style="font-size:12px;">Ready for 1-click batch thermal print</span>
+                                    </div>
+                                    <div class="px-batch-bar-actions">
+                                        <button type="button" class="btn btn-add-order-hero btn-sm" id="btnOrdersBarLabels" style="height:32px;">Print 4&times;6 Labels</button>
+                                        <button type="button" class="btn btn-save-dark btn-sm" id="btnOrdersBarInvoices" style="height:32px;">Print Invoices (PDF)</button>
+                                        <button type="button" class="btn btn-clean-ghost btn-sm" id="btnOrdersClearSel" style="height:32px;">Clear</button>
+                                    </div>
+                                </div>
                                 <div class="table-wrap">
                                     <table class="data-table orders-table-divided">
                                         <thead>
                                             <tr>
-                                                <th style="width:136px;">DATE</th>
-                                                <th style="width:194px;">ORDER ID</th>
+                                                <th style="width:40px; text-align:center;"><input type="checkbox" id="selectAllOrders" title="Select all visible orders"></th>
+                                                <th style="width:130px;">DATE</th>
+                                                <th style="width:190px;">ORDER ID</th>
                                                 <th>CUSTOMER NAME</th>
-                                                <th style="width:160px; text-align:right;">TOTAL (LKR)</th>
-                                                <th style="width:174px; text-align:center;">STATUS</th>
+                                                <th style="width:155px; text-align:right;">TOTAL (LKR)</th>
+                                                <th style="width:170px; text-align:center;">STATUS</th>
                                                 <th style="width:124px; text-align:center;">ACTION</th>
                                             </tr>
                                         </thead>
                                         <tbody id="ordersTableBody">
-                                            <tr><td colspan="6" style="padding:18px;"><div class="skeleton-line"></div></td></tr>
+                                            <tr><td colspan="7" style="padding:18px;"><div class="skeleton-line"></div></td></tr>
                                         </tbody>
                                     </table>
                                 </div>

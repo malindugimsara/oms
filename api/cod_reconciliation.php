@@ -155,6 +155,7 @@ if ($method === 'POST') {
         }
 
         $pdo->commit();
+        logAudit($pdo, 'cod', 'cod_status_' . $newStatus, 'order', implode(',', array_slice($orderIds, 0, 10)), "{$updated} COD order(s)", "Marked {$updated} COD order(s) as {$newStatus}" . ($ref ? " (Ref: {$ref})" : ''), $authUser);
         echo json_encode([
             'status'        => 'success',
             'updated_count' => $updated,
