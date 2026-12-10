@@ -1,16 +1,16 @@
-            <!-- VIEW 1: Orders Dashboard (Order List) -->
+            <!-- VIEW 1: Orders Workspace (Table + Kanban Board + Split-Pane Inspector) -->
             <section id="view-orders" class="view active">
                 <div class="orders-page-wrap">
-                    <!-- Top Header with Metrics & Prominent "+ Add New Order" Button -->
+                    <!-- Top Header with Metrics, View Toggle & "+ Add New Order" Button -->
                     <div class="order-list-top-header">
                         <div class="order-list-title-col">
                             <div class="breadcrumb-mini">
                                 <a href="index.php">Dashboard</a>
                                 <span>&rsaquo;</span>
-                                <strong>Order List</strong>
+                                <strong>Orders Workspace</strong>
                             </div>
                             <div class="title-and-metrics">
-                                <h2 class="section-heading" style="margin:0;">Order List</h2>
+                                <h2 class="section-heading" style="margin:0;">Orders</h2>
                                 <div class="header-metrics-pills">
                                     <div class="metric-chip">
                                         <span class="metric-label">TOTAL ORDERS</span>
@@ -23,7 +23,17 @@
                                 </div>
                             </div>
                         </div>
-                        <div class="order-list-cta-col">
+                        <div class="order-list-cta-col" style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+                            <div class="view-mode-switch" role="group" aria-label="Orders View Mode">
+                                <button type="button" class="view-mode-btn active" id="btnOrdersTableView" title="Table View">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><line x1="3" y1="6" x2="3.01" y2="6"/><line x1="3" y1="12" x2="3.01" y2="12"/><line x1="3" y1="18" x2="3.01" y2="18"/></svg>
+                                    <span>Table</span>
+                                </button>
+                                <button type="button" class="view-mode-btn" id="btnOrdersKanbanView" title="Kanban Pipeline Board">
+                                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="3" width="5" height="18" rx="1"/><rect x="10" y="3" width="5" height="12" rx="1"/><rect x="17" y="3" width="4" height="15" rx="1"/></svg>
+                                    <span>Kanban Board</span>
+                                </button>
+                            </div>
                             <a href="add-order.php" class="btn btn-add-order-hero" id="btnAddOrderTop">
                                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"><line x1="12" y1="5" x2="12" y2="19"></line><line x1="5" y1="12" x2="19" y2="12"></line></svg>
                                 <span>Add New Order</span>
@@ -31,7 +41,7 @@
                         </div>
                     </div>
 
-                    <!-- Dedicated Filter Bar Card ABOVE the Table (Status + Search + Utility Controls) -->
+                    <!-- Dedicated Filter Bar Card ABOVE the Workspace -->
                     <div class="orders-filter-bar-card">
                         <div class="filter-bar-left">
                             <div class="filter-field-group search-group">
@@ -85,25 +95,52 @@
                         </div>
                     </div>
 
-                    <!-- Clean Divided Table Card -->
-                    <div class="card orders-table-card">
-                        <div class="table-wrap">
-                            <table class="data-table orders-table-divided">
-                                <thead>
-                                    <tr>
-                                        <th style="width:136px;">DATE</th>
-                                        <th style="width:194px;">ORDER ID</th>
-                                        <th>CUSTOMER NAME</th>
-                                        <th style="width:160px; text-align:right;">TOTAL (LKR)</th>
-                                        <th style="width:174px; text-align:center;">STATUS</th>
-                                        <th style="width:124px; text-align:center;">ACTION</th>
-                                    </tr>
-                                </thead>
-                                <tbody id="ordersTableBody">
-                                    <tr><td colspan="6" class="text-center muted" style="padding:36px;">Loading orders...</td></tr>
-                                </tbody>
-                            </table>
+                    <!-- Master-Detail Workspace Grid (List/Kanban on Left + Split-Pane Inspector on Right) -->
+                    <div class="orders-workspace-grid" id="ordersWorkspaceGrid">
+                        <div id="ordersListPane">
+                            <!-- Table View -->
+                            <div class="card orders-table-card" id="ordersTableCard">
+                                <div class="table-wrap">
+                                    <table class="data-table orders-table-divided">
+                                        <thead>
+                                            <tr>
+                                                <th style="width:136px;">DATE</th>
+                                                <th style="width:194px;">ORDER ID</th>
+                                                <th>CUSTOMER NAME</th>
+                                                <th style="width:160px; text-align:right;">TOTAL (LKR)</th>
+                                                <th style="width:174px; text-align:center;">STATUS</th>
+                                                <th style="width:124px; text-align:center;">ACTION</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody id="ordersTableBody">
+                                            <tr><td colspan="6" style="padding:18px;"><div class="skeleton-line"></div></td></tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+
+                            <!-- Kanban Pipeline Board -->
+                            <div id="ordersKanbanBoard" class="kanban-board hidden"></div>
                         </div>
+
+                        <!-- Right Split-Pane Order Inspector -->
+                        <aside class="split-inspector-pane hidden" id="orderSplitInspector">
+                            <div class="split-inspector-head">
+                                <div>
+                                    <div style="font-size:11px; font-weight:800; color:#ff5a00; letter-spacing:0.06em;">LIVE INSPECTOR</div>
+                                    <strong id="inspectorOrderNum" style="font-family:var(--font-mono); font-size:15px;">#OMS-...</strong>
+                                </div>
+                                <div style="display:flex; gap:6px;">
+                                    <button type="button" class="btn btn-outline-primary btn-sm" id="btnExpandOrderModal" title="Open Full Modal View">Expand</button>
+                                    <button type="button" class="icon-btn" id="btnCloseSplitInspector" title="Close Inspector" style="font-size:18px;">&times;</button>
+                                </div>
+                            </div>
+                            <div class="split-inspector-body" id="splitInspectorBody">
+                                <div class="skeleton-line" style="margin-bottom:10px;"></div>
+                                <div class="skeleton-line" style="width:75%;"></div>
+                            </div>
+                            <div class="split-inspector-foot" id="splitInspectorFoot"></div>
+                        </aside>
                     </div>
                 </div>
             </section>

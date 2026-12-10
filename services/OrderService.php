@@ -396,15 +396,24 @@ class OrderService
             // 2. Release previous reserved stock
             $this->releaseReservedStock($orderId);
 
-            // 3. Validate and reserve new items
+            // 3. Validate and reserve new items (including optional product variants)
             $prodStmt = $this->pdo->prepare('
-                SELECT id, name, selling_price, weight_grams, stock_qty, reserved_qty
+                SELECT id, name, selling_price, cost_price, weight_grams, stock_qty, reserved_qty
                 FROM products
                 WHERE id = ? AND company_id = ?
                 FOR UPDATE
             ');
+            $varStmt = $this->pdo->prepare('
+                SELECT id, variant_name, price_override, cost_override, stock_qty, reserved_qty
+                FROM product_variants
+                WHERE id = ? AND product_id = ? AND is_active = 1
+                FOR UPDATE
+            ');
             $reserveStmt = $this->pdo->prepare('
                 UPDATE products SET reserved_qty = reserved_qty + ? WHERE id = ?
+            ');
+            $reserveVarStmt = $this->pdo->prepare('
+                UPDATE product_variants SET reserved_qty = reserved_qty + ? WHERE id = ?
             ');
 
             $subtotal         = 0.0;
@@ -413,6 +422,7 @@ class OrderService
 
             foreach ($items as $item) {
                 $productId = (int) ($item['product_id'] ?? 0);
+                $variantId = !empty($item['variant_id']) ? (int) $item['variant_id'] : null;
                 $qty       = (int) ($item['quantity'] ?? 0);
 
                 if ($productId <= 0 || $qty <= 0) {
@@ -425,12 +435,31 @@ class OrderService
                     throw new InvalidArgumentException("Product ID {$productId} not found.");
                 }
 
-                $available = (int) $product['stock_qty'] - (int) $product['reserved_qty'];
-                if ($available < $qty) {
-                    throw new RuntimeException("Insufficient stock for '{$product['name']}' (available: {$available}, requested: {$qty}).");
+                $variantLabel = null;
+                $unitCost     = (float) ($product['cost_price'] ?? 0);
+                $defaultPrice = (float) $product['selling_price'];
+
+                if ($variantId !== null) {
+                    $varStmt->execute([$variantId, $productId]);
+                    $variant = $varStmt->fetch();
+                    if (!$variant) {
+                        throw new InvalidArgumentException("Selected variant not found for '{$product['name']}'.");
+                    }
+                    $varAvail = (int) $variant['stock_qty'] - (int) $variant['reserved_qty'];
+                    if ($varAvail < $qty) {
+                        throw new RuntimeException("Insufficient stock for '{$product['name']} ({$variant['variant_name']})' (available: {$varAvail}, requested: {$qty}).");
+                    }
+                    $variantLabel = $variant['variant_name'];
+                    if ($variant['price_override'] !== null) $defaultPrice = (float) $variant['price_override'];
+                    if ($variant['cost_override'] !== null) $unitCost = (float) $variant['cost_override'];
+                } else {
+                    $available = (int) $product['stock_qty'] - (int) $product['reserved_qty'];
+                    if ($available < $qty) {
+                        throw new RuntimeException("Insufficient stock for '{$product['name']}' (available: {$available}, requested: {$qty}).");
+                    }
                 }
 
-                $unitPrice  = isset($item['unit_price']) ? (float) $item['unit_price'] : (float) $product['selling_price'];
+                $unitPrice  = isset($item['unit_price']) ? (float) $item['unit_price'] : $defaultPrice;
                 $unitWeight = (int) $product['weight_grams'];
                 $lineTotal  = round($unitPrice * $qty, 2);
 
@@ -439,13 +468,19 @@ class OrderService
 
                 $preparedItems[] = [
                     'product_id'        => $productId,
+                    'variant_id'        => $variantId,
+                    'variant_label'     => $variantLabel,
                     'quantity'          => $qty,
                     'unit_price'        => $unitPrice,
+                    'unit_cost'         => $unitCost,
                     'unit_weight_grams' => $unitWeight,
                     'line_total'        => $lineTotal,
                 ];
 
                 $reserveStmt->execute([$qty, $productId]);
+                if ($variantId !== null) {
+                    $reserveVarStmt->execute([$qty, $variantId]);
+                }
             }
 
             $subtotal = round($subtotal, 2);
@@ -486,15 +521,18 @@ class OrderService
             // 5. Replace order_items
             $this->pdo->prepare('DELETE FROM order_items WHERE order_id = ?')->execute([$orderId]);
             $insItem = $this->pdo->prepare('
-                INSERT INTO order_items (order_id, product_id, quantity, unit_price, unit_weight_grams, line_total)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO order_items (order_id, product_id, variant_id, variant_label, quantity, unit_price, unit_cost, unit_weight_grams, line_total)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ');
             foreach ($preparedItems as $pItem) {
                 $insItem->execute([
                     $orderId,
                     $pItem['product_id'],
+                    $pItem['variant_id'],
+                    $pItem['variant_label'],
                     $pItem['quantity'],
                     $pItem['unit_price'],
+                    $pItem['unit_cost'],
                     $pItem['unit_weight_grams'],
                     $pItem['line_total'],
                 ]);
@@ -594,17 +632,22 @@ class OrderService
 
     private function releaseReservedStock(int $orderId): void
     {
-        $items = $this->pdo->prepare('SELECT product_id, quantity FROM order_items WHERE order_id = ?');
+        $items = $this->pdo->prepare('SELECT product_id, variant_id, quantity FROM order_items WHERE order_id = ?');
         $items->execute([$orderId]);
-        $upd = $this->pdo->prepare('UPDATE products SET reserved_qty = GREATEST(0, reserved_qty - ?) WHERE id = ?');
+        $upd    = $this->pdo->prepare('UPDATE products SET reserved_qty = GREATEST(0, reserved_qty - ?) WHERE id = ?');
+        $updVar = $this->pdo->prepare('UPDATE product_variants SET reserved_qty = GREATEST(0, reserved_qty - ?) WHERE id = ?');
         foreach ($items->fetchAll() as $row) {
-            $upd->execute([(int) $row['quantity'], (int) $row['product_id']]);
+            $qty = (int) $row['quantity'];
+            $upd->execute([$qty, (int) $row['product_id']]);
+            if (!empty($row['variant_id'])) {
+                $updVar->execute([$qty, (int) $row['variant_id']]);
+            }
         }
     }
 
     private function deductStockOnDispatch(int $orderId): void
     {
-        $items = $this->pdo->prepare('SELECT product_id, quantity FROM order_items WHERE order_id = ?');
+        $items = $this->pdo->prepare('SELECT product_id, variant_id, quantity FROM order_items WHERE order_id = ?');
         $items->execute([$orderId]);
         $upd = $this->pdo->prepare('
             UPDATE products
@@ -612,9 +655,18 @@ class OrderService
                 reserved_qty = GREATEST(0, reserved_qty - ?)
             WHERE id = ?
         ');
+        $updVar = $this->pdo->prepare('
+            UPDATE product_variants
+            SET stock_qty = GREATEST(0, stock_qty - ?),
+                reserved_qty = GREATEST(0, reserved_qty - ?)
+            WHERE id = ?
+        ');
         foreach ($items->fetchAll() as $row) {
             $qty = (int) $row['quantity'];
             $upd->execute([$qty, $qty, (int) $row['product_id']]);
+            if (!empty($row['variant_id'])) {
+                $updVar->execute([$qty, $qty, (int) $row['variant_id']]);
+            }
         }
     }
 

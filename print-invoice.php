@@ -19,7 +19,8 @@ $stmt = $pdo->prepare('
            c.email AS customer_email, c.reference_id AS customer_ref,
            ct.name AS city_name, d.name AS district_name,
            cr.name AS courier_name,
-           co.name AS company_name, co.phone AS company_phone, co.email AS company_email, co.address AS company_address
+           co.name AS company_name, co.phone AS company_phone, co.email AS company_email, co.address AS company_address,
+           co.logo_path AS company_logo, co.invoice_footer AS company_invoice_footer
     FROM orders o
     INNER JOIN customers c ON c.id = o.customer_id
     INNER JOIN cities ct ON ct.id = o.city_id
@@ -38,7 +39,7 @@ if (!$order) {
 }
 
 $itemsStmt = $pdo->prepare('
-    SELECT oi.quantity, oi.unit_price, oi.line_total, p.name AS product_name, p.sku, p.unit_name
+    SELECT oi.quantity, oi.unit_price, oi.line_total, oi.variant_label, p.name AS product_name, p.sku, p.unit_name
     FROM order_items oi
     INNER JOIN products p ON p.id = oi.product_id
     WHERE oi.order_id = ?
@@ -218,7 +219,7 @@ $paidAmount = max(0.0, (float) $order['total_amount'] - (float) $order['cod_amou
     <div class="invoice-page">
         <div class="inv-header">
             <div>
-                <img src="assets/img/hetxa-logo.png" alt="Hetxa" class="inv-logo">
+                <img src="<?= htmlspecialchars(!empty($order['company_logo']) ? $order['company_logo'] : 'assets/img/hetxa-logo.png') ?>" alt="<?= htmlspecialchars($order['company_name']) ?>" class="inv-logo">
                 <div class="inv-company-info">
                     <strong><?= htmlspecialchars($order['company_name']) ?></strong><br>
                     <?= htmlspecialchars($order['company_address']) ?><br>
@@ -268,7 +269,12 @@ $paidAmount = max(0.0, (float) $order['total_amount'] - (float) $order['cod_amou
                 <?php foreach ($items as $idx => $it): ?>
                     <tr>
                         <td><?= $idx + 1 ?></td>
-                        <td><strong><?= htmlspecialchars($it['product_name']) ?></strong></td>
+                        <td>
+                            <strong><?= htmlspecialchars($it['product_name']) ?></strong>
+                            <?php if (!empty($it['variant_label'])): ?>
+                                <span style="font-size:11.5px; color:#64748b;">(<?= htmlspecialchars($it['variant_label']) ?>)</span>
+                            <?php endif; ?>
+                        </td>
                         <td style="font-family:monospace; font-size:12px; color:#64748b;"><?= htmlspecialchars($it['sku']) ?></td>
                         <td style="text-align:center; font-weight:700;"><?= (int) $it['quantity'] ?></td>
                         <td style="text-align:right;">Rs. <?= number_format((float) $it['unit_price'], 2) ?></td>
@@ -302,7 +308,8 @@ $paidAmount = max(0.0, (float) $order['total_amount'] - (float) $order['cod_amou
         </div>
 
         <div class="inv-footer">
-            This is a computer-generated invoice from <strong><?= htmlspecialchars($order['company_name']) ?></strong> (Powered by Hetxa OMS).
+            <?= htmlspecialchars(!empty($order['company_invoice_footer']) ? $order['company_invoice_footer'] : 'Thank you for shopping with us!') ?>
+            &mdash; <strong><?= htmlspecialchars($order['company_name']) ?></strong>
         </div>
     </div>
 </body>

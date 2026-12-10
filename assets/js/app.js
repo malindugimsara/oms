@@ -43,6 +43,7 @@ function applyRoleVisibility() {
 // --- Initialization ---
 document.addEventListener('DOMContentLoaded', async () => {
     applyRoleVisibility();
+    initWorkspaceShell();
     bindSharedModalsAndDrawers();
     refreshPendingBadge();
 
@@ -95,6 +96,19 @@ document.addEventListener('DOMContentLoaded', async () => {
         bindInventoryEvents();
         loadInventoryPage();
     }
+    if (document.getElementById('companySettingsForm')) {
+        bindSettingsEvents();
+        loadCompanySettings();
+    }
+    if (document.getElementById('reportTableBody')) {
+        await loadMasterData();
+        bindReportsEvents();
+        loadReportData();
+    }
+    if (document.getElementById('courierRatesContainer')) {
+        bindCourierRatesEvents();
+        loadCourierRateSlabs();
+    }
 });
 
 function bindSharedModalsAndDrawers() {
@@ -130,6 +144,12 @@ function bindSharedModalsAndDrawers() {
     if (btnCloseCustomerView) btnCloseCustomerView.addEventListener('click', closeCustomerDrawer);
     if (btnClearCustomer) btnClearCustomer.addEventListener('click', () => resetCustomerForm(false));
     if (customerForm) customerForm.addEventListener('submit', saveCustomer);
+
+    // WhatsApp / SMS Notification Modal handlers
+    document.getElementById('btnCloseNotifyModal')?.addEventListener('click', closeNotifyModal);
+    document.getElementById('notifyModalBackdrop')?.addEventListener('click', closeNotifyModal);
+    document.getElementById('btnSendWaNotify')?.addEventListener('click', () => sendOrderNotification('whatsapp'));
+    document.getElementById('btnSendSmsNotify')?.addEventListener('click', () => sendOrderNotification('sms'));
 }
 
 async function refreshPendingBadge() {
@@ -435,181 +455,200 @@ function initCityCombobox() {
 
 // --- Analytics Dashboard ---
 function bindDashboardEvents() {
-    document.getElementById('dashPeriod').addEventListener('change', loadDashboard);
+    const periodEl = document.getElementById('dashPeriod');
+    document.querySelectorAll('#dashPeriodPills .px-period-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('#dashPeriodPills .px-period-btn').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            if (periodEl) periodEl.value = btn.dataset.period || 'all';
+            loadDashboard();
+        });
+    });
 }
 
 async function loadDashboard() {
     const periodEl = document.getElementById('dashPeriod');
     const period = periodEl ? periodEl.value : 'all';
-    const periodLabel = periodEl ? periodEl.selectedOptions[0].textContent : 'All Time';
-    document.getElementById('salesPeriodLabel').textContent = periodLabel;
 
     try {
         const res = await fetch(`api/dashboard.php?period=${encodeURIComponent(period)}`);
         const data = await res.json();
         if (data.status !== 'success') throw new Error(data.error);
 
-        const s = data.summary;
-        const totalOrders = Number(s.total_count) || 0;
-        const pct = (n, d) => (d > 0 ? Math.round((Number(n) / d) * 100) : 0);
-
-        document.getElementById('orderSummaryCards').innerHTML = [
-            renderKpiCard('Total', s.total_amount, s.total_count, totalOrders > 0 ? 100 : 0, 'kpi-charcoal'),
-            renderKpiCard('Pending', s.pending_amount, s.pending_count, pct(s.pending_count, totalOrders), 'kpi-orange'),
-            renderKpiCard('Converted', s.converted_amount, s.converted_count, pct(s.converted_count, totalOrders), 'kpi-green'),
-            renderKpiCard('Cancelled', s.lost_amount, s.lost_count, pct(s.lost_count, totalOrders), 'kpi-red'),
-        ].join('');
-
-        const salesTotalCount = Number(s.converted_count) || 0;
-        document.getElementById('salesSummaryCards').innerHTML = [
-            renderKpiCard('Total Sales', s.converted_amount, salesTotalCount, salesTotalCount > 0 ? 100 : 0, 'kpi-charcoal-orange'),
-            renderKpiCard('In Progress', s.inprogress_amount, s.inprogress_count, pct(s.inprogress_count, salesTotalCount), 'kpi-amber'),
-            renderKpiCard('Delivered', s.delivered_amount, s.delivered_count, pct(s.delivered_count, salesTotalCount), 'kpi-teal'),
-            renderKpiCard('Returned', s.returned_amount, s.returned_count, pct(s.returned_count, salesTotalCount), 'kpi-crimson'),
-        ].join('');
-
-        // Profit & Financial Health Cards
+        const s = data.summary || {};
         const pr = data.profit || {};
-        const profitWrap = document.getElementById('profitSummaryCards');
-        if (profitWrap) {
-            profitWrap.innerHTML = [
-                renderKpiCard('Gross Revenue', pr.gross_revenue || 0, salesTotalCount, 100, 'kpi-charcoal'),
-                renderKpiCard('Cost of Goods', pr.total_cogs || 0, salesTotalCount, pr.gross_revenue > 0 ? Math.round((pr.total_cogs / pr.gross_revenue) * 100) : 0, 'kpi-amber'),
-                renderKpiCard('Net Profit', pr.net_profit || 0, `${pr.profit_margin_pct || 0}% margin`, Math.max(0, Math.min(100, Math.round(pr.profit_margin_pct || 0))), 'kpi-green'),
-                renderKpiCard('Pending COD', pr.cod_pending_amount || 0, 'With courier', pr.cod_pending_amount > 0 ? 100 : 0, 'kpi-orange'),
-            ].join('');
-        }
+        const totalOrders = Number(s.total_count) || 0;
+        const salesCount = Number(s.converted_count) || 0;
+        const pendingCnt = Number(s.pending_count) || 0;
+        const inProgCnt = Number(s.inprogress_count) || 0;
+        const delivCnt = Number(s.delivered_count) || 0;
+        const retCnt = Number(s.returned_count) || 0;
+        const cancCnt = Number(s.lost_count) || 0;
+        const pct = (n, d) => (d > 0 ? Math.round((Number(n) / d) * 100) : 0);
+        const setTxt = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+
+        // Row 1: 4 Essential Executive KPI Cards
+        setTxt('kpiTotalRevenue', `Rs. ${formatMoney(s.converted_amount || 0)}`);
+        setTxt('kpiConvertedOrders', `${salesCount} sales`);
+        setTxt('kpiDeliveredRate', `${pct(delivCnt, salesCount)}% delivered`);
+
+        setTxt('kpiNetProfit', `Rs. ${formatMoney(pr.net_profit || 0)}`);
+        setTxt('kpiProfitMargin', `${pr.profit_margin_pct || 0}% margin`);
+        setTxt('kpiCogsNote', `COGS: Rs. ${formatMoney(pr.total_cogs || 0)}`);
+
+        setTxt('kpiActiveCount', String(pendingCnt + inProgCnt));
+        setTxt('kpiPendingPill', `${pendingCnt} pending`);
+        setTxt('kpiInProgressNote', `${inProgCnt} in progress`);
+
+        setTxt('kpiCodPending', `Rs. ${formatMoney(pr.cod_pending_amount || 0)}`);
         const lowBadge = document.getElementById('dashLowStockBadge');
         if (lowBadge) {
             const lc = Number(pr.low_stock_count || 0);
-            lowBadge.textContent = `⚠ ${lc} Low Stock`;
+            lowBadge.textContent = `${lc} Low Stock`;
             lowBadge.classList.toggle('hidden', lc <= 0);
         }
-        const codBadge = document.getElementById('dashCodPendingBadge');
-        if (codBadge) {
-            const cp = Number(pr.cod_pending_amount || 0);
-            codBadge.textContent = `COD Pending: Rs. ${formatMoney(cp)}`;
-            codBadge.classList.toggle('hidden', cp <= 0);
+
+        // Row 2 Left: 14-Day Trend + Fulfillment Pipeline Strip
+        renderTrendChart(data.trend || []);
+        const pipeEl = document.getElementById('dashPipelineStrip');
+        if (pipeEl) {
+            const stages = [
+                { label: 'Pending', count: pendingCnt, dot: '#d97706', href: 'orders.php?status=pending' },
+                { label: 'In Progress', count: inProgCnt, dot: '#2563eb', href: 'orders.php?status=confirmed' },
+                { label: 'Delivered', count: delivCnt, dot: '#15803d', href: 'orders.php?status=delivered' },
+                { label: 'Returned', count: retCnt, dot: '#dc2626', href: 'orders.php?status=returned' },
+                { label: 'Cancelled', count: cancCnt, dot: '#94a3b8', href: 'orders.php?status=cancelled' },
+            ];
+            pipeEl.innerHTML = stages.map(st => `
+                <a href="${st.href}" class="px-pipe-cell">
+                    <span class="px-pipe-lbl"><i class="px-pipe-dot" style="background:${st.dot};"></i>${st.label}</span>
+                    <strong class="px-pipe-val">${st.count}</strong>
+                </a>
+            `).join('');
         }
 
-        renderTrendChart(data.trend || []);
-        renderDistList('dashSourcesList', (data.sources || []).map(x => ({
-            label: x.source_channel.toUpperCase(),
-            right: `${pct(x.order_count, totalOrders)}% (${x.order_count})`,
-            pct: pct(x.order_count, totalOrders),
-        })), 'No Source Data Available');
+        // Row 2 Right: Recent Orders Live Feed
+        const recEl = document.getElementById('dashRecentOrders');
+        if (recEl) {
+            const recent = data.recent_orders || [];
+            if (!recent.length) {
+                recEl.innerHTML = '<div class="empty-widget">No orders yet. Click + New Order to start.</div>';
+            } else {
+                recEl.innerHTML = recent.map(o => `
+                    <a href="orders.php?q=${encodeURIComponent(o.order_number)}" class="px-recent-row">
+                        <div class="px-recent-left">
+                            <strong class="px-recent-name">${escapeHtml(o.customer_name)}</strong>
+                            <span class="px-recent-meta">${escapeHtml(o.order_number)} &bull; ${escapeHtml(o.city_name || '-')}</span>
+                        </div>
+                        <div class="px-recent-right">
+                            <strong class="px-recent-amt">Rs. ${formatMoney(o.total_amount)}</strong>
+                            <span class="status-pill status-${escapeHtml(o.status)}" style="font-size:10px; padding:2px 8px;">${escapeHtml(String(o.status).replace(/_/g, ' '))}</span>
+                        </div>
+                    </a>
+                `).join('');
+            }
+        }
 
-        const maxCity = Math.max(1, ...(data.top_cities || []).map(c => Number(c.order_count)));
-        renderDistList('dashTopCities', (data.top_cities || []).map(c => ({
-            label: c.city_name,
-            right: `${c.order_count} orders`,
-            pct: Math.round((Number(c.order_count) / maxCity) * 100),
-        })), 'No City Data Available');
-
+        // Row 3: Operational Insights
         const maxCour = Math.max(1, ...(data.couriers || []).map(c => Number(c.total_amount)));
-        renderDistList('dashCourierDist', (data.couriers || []).map(c => ({
+        renderDistList('dashCourierDist', (data.couriers || []).slice(0, 5).map(c => ({
             label: c.courier_name,
             right: `Rs. ${formatMoney(c.total_amount)} (${c.order_count})`,
             pct: Math.round((Number(c.total_amount) / maxCour) * 100),
-        })), 'No Distribution Data Available');
+        })), 'No courier data yet');
+
+        const maxCity = Math.max(1, ...(data.top_cities || []).map(c => Number(c.order_count)));
+        renderDistList('dashTopCities', (data.top_cities || []).slice(0, 6).map(c => ({
+            label: c.city_name,
+            right: `${c.order_count} orders`,
+            pct: Math.round((Number(c.order_count) / maxCity) * 100),
+        })), 'No city data yet');
 
         const maxPay = Math.max(1, ...(data.payments || []).map(p => Number(p.total_amount)));
         renderDistList('dashPaymentDist', (data.payments || []).map(p => ({
             label: p.payment_method.replace(/_/g, ' ').toUpperCase(),
             right: `Rs. ${formatMoney(p.total_amount)} (${p.order_count})`,
             pct: Math.round((Number(p.total_amount) / maxPay) * 100),
-        })), 'No Payment Data Available');
+        })), 'No payment data yet');
 
-        renderCategoryChart(data.categories || []);
+        const srcEl = document.getElementById('dashSourcesList');
+        if (srcEl) {
+            const sources = data.sources || [];
+            srcEl.innerHTML = sources.length ? sources.map(x => `
+                <span class="px-src-chip">${escapeHtml(x.source_channel)} <strong>${pct(x.order_count, totalOrders)}%</strong></span>
+            `).join('') : '';
+        }
     } catch (err) {
         showToast('Failed to load dashboard', 'error');
     }
 }
 
-function renderKpiCard(title, amount, count, percent, cls) {
-    const r = 19;
-    const c = 2 * Math.PI * r;
-    const offset = c - (percent / 100) * c;
-    return `
-        <div class="kpi-card ${cls}">
-            <div>
-                <div class="kpi-label">${escapeHtml(title)}</div>
-                <div class="kpi-value">Rs. ${formatMoney(amount)}</div>
-                <div class="kpi-count">Total Count : ${count || 0}</div>
-            </div>
-            <div class="kpi-ring">
-                <svg viewBox="0 0 48 48">
-                    <circle cx="24" cy="24" r="${r}" fill="none" stroke="rgba(255,255,255,0.25)" stroke-width="4"/>
-                    <circle cx="24" cy="24" r="${r}" fill="none" stroke="#ffffff" stroke-width="4"
-                            stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${offset.toFixed(1)}" stroke-linecap="round"/>
-                </svg>
-                <span>${percent}%</span>
-            </div>
-        </div>
-    `;
-}
-
 function renderDistList(containerId, items, emptyText) {
     const el = document.getElementById(containerId);
+    if (!el) return;
     if (!items.length) {
         el.innerHTML = `<div class="empty-widget">${escapeHtml(emptyText)}</div>`;
         return;
     }
     el.innerHTML = `<div class="dist-list">${items.map(i => `
         <div>
-            <div class="dist-row-head"><span>${escapeHtml(i.label)}</span><span>${escapeHtml(i.right)}</span></div>
+            <div class="dist-row-head"><span>${escapeHtml(i.label)}</span><span class="px-dist-val">${escapeHtml(i.right)}</span></div>
             <div class="dist-bar-bg"><div class="dist-bar-fill" style="width:${i.pct}%;"></div></div>
         </div>
     `).join('')}</div>`;
 }
 
-function renderCategoryChart(categories) {
-    const el = document.getElementById('dashCategoryChart');
-    if (!categories.length) {
-        el.innerHTML = '<div class="empty-widget">No Category Sales Data Available</div>';
-        return;
-    }
-    const maxVal = Math.max(1, ...categories.map(c => Number(c.total_amount)));
-    el.innerHTML = `<div class="cat-bars">${categories.map(c => {
-        const h = Math.max(8, Math.round((Number(c.total_amount) / maxVal) * 110));
-        return `
-            <div class="cat-bar-col">
-                <div class="cat-bar-val">Rs. ${formatMoney(c.total_amount)}</div>
-                <div class="cat-bar-fill" style="height:${h}px;"></div>
-                <div class="cat-bar-lbl" title="${escapeHtml(c.category_name)}">${escapeHtml(c.category_name)}</div>
-            </div>
-        `;
-    }).join('')}</div>`;
-}
-
 function renderTrendChart(trend) {
     const el = document.getElementById('dashTrendChart');
+    if (!el) return;
     if (!trend.length) {
         el.innerHTML = '<div class="empty-widget">No Trend Data</div>';
         return;
     }
-    const w = 440, h = 150, pad = 20;
+    const w = 520, h = 175, padL = 22, padR = 16, padT = 16, padB = 26;
+    const plotW = w - padL - padR;
+    const plotH = h - padT - padB;
     const maxY = Math.max(1, ...trend.map(t => Math.max(t.total_orders, t.sales_orders)));
-    const stepX = (w - pad * 2) / Math.max(1, trend.length - 1);
+    const stepX = plotW / Math.max(1, trend.length - 1);
 
-    const ptsOrder = trend.map((t, i) => `${(pad + i * stepX).toFixed(1)},${(h - pad - (t.total_orders / maxY) * (h - pad * 2)).toFixed(1)}`).join(' ');
-    const ptsSales = trend.map((t, i) => `${(pad + i * stepX).toFixed(1)},${(h - pad - (t.sales_orders / maxY) * (h - pad * 2)).toFixed(1)}`).join(' ');
+    const xyOrder = trend.map((t, i) => [padL + i * stepX, padT + plotH - (t.total_orders / maxY) * plotH]);
+    const xySales = trend.map((t, i) => [padL + i * stepX, padT + plotH - (t.sales_orders / maxY) * plotH]);
+
+    const ptsOrder = xyOrder.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+    const ptsSales = xySales.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+    const areaSales = `${padL},${padT + plotH} ${ptsSales} ${(padL + (trend.length - 1) * stepX).toFixed(1)},${padT + plotH}`;
 
     el.innerHTML = `
-        <svg viewBox="0 0 ${w} ${h}" style="width:100%; height:155px;">
-            <line x1="${pad}" y1="${h - pad}" x2="${w - pad}" y2="${h - pad}" stroke="#e5e7eb" stroke-width="1"/>
-            <polyline fill="none" stroke="#ffa800" stroke-width="2.5" points="${ptsOrder}"/>
-            <polyline fill="none" stroke="#ff5a00" stroke-width="2.5" points="${ptsSales}"/>
-            ${trend.map((t, i) => i % 2 === 0 ? `<text x="${(pad + i * stepX).toFixed(1)}" y="${h - 4}" font-size="9" fill="#64748b" text-anchor="middle">${escapeHtml(t.day)}</text>` : '').join('')}
+        <svg viewBox="0 0 ${w} ${h}" style="width:100%; height:180px; display:block;">
+            <defs>
+                <linearGradient id="pxSalesAreaGrad" x1="0" y1="0" x2="0" y2="1">
+                    <stop offset="0%" stop-color="#ff5a00" stop-opacity="0.22"/>
+                    <stop offset="100%" stop-color="#ff5a00" stop-opacity="0.01"/>
+                </linearGradient>
+            </defs>
+            ${[0, 0.5, 1].map(f => {
+                const y = (padT + plotH * f).toFixed(1);
+                return `<line x1="${padL}" y1="${y}" x2="${w - padR}" y2="${y}" stroke="#f1f3f6" stroke-width="1"/>`;
+            }).join('')}
+            <polygon fill="url(#pxSalesAreaGrad)" points="${areaSales}"/>
+            <polyline fill="none" stroke="#cbd5e1" stroke-width="2" stroke-dasharray="4 3" points="${ptsOrder}"/>
+            <polyline fill="none" stroke="#ff5a00" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round" points="${ptsSales}"/>
+            ${xySales.map((p, i) => trend[i].sales_orders > 0 ? `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="3.4" fill="#ffffff" stroke="#ff5a00" stroke-width="2.2"><title>${escapeHtml(trend[i].day)}: ${trend[i].sales_orders} sales / ${trend[i].total_orders} orders</title></circle>` : '').join('')}
+            ${trend.map((t, i) => i % 2 === 0 ? `<text x="${(padL + i * stepX).toFixed(1)}" y="${h - 6}" font-size="10" fill="#94a3b8" text-anchor="middle">${escapeHtml(t.day)}</text>` : '').join('')}
         </svg>
     `;
 }
 
 // --- Orders Dashboard ---
 function bindOrdersEvents() {
-    const urlStatus = new URLSearchParams(window.location.search).get('status');
+    const urlParams = new URLSearchParams(window.location.search);
+    const urlStatus = urlParams.get('status');
+    const urlQ = urlParams.get('q');
     if (urlStatus) {
         document.getElementById('filterStatus').value = urlStatus;
+    }
+    if (urlQ) {
+        document.getElementById('filterSearch').value = urlQ;
     }
 
     document.getElementById('filterStatus').addEventListener('change', loadOrders);
@@ -617,14 +656,6 @@ function bindOrdersEvents() {
     document.getElementById('orderFilterBy').addEventListener('change', loadOrders);
     document.getElementById('orderPageSize').addEventListener('change', loadOrders);
     document.getElementById('filterSearch').addEventListener('input', debounce(loadOrders, 300));
-    const btnQuick = document.getElementById('btnQuickActions');
-    if (btnQuick) btnQuick.addEventListener('click', runBulkQuickAction);
-    const selectAll = document.getElementById('selectAllOrders');
-    if (selectAll) {
-        selectAll.addEventListener('change', e => {
-            document.querySelectorAll('.order-row-check').forEach(cb => { cb.checked = e.target.checked; });
-        });
-    }
     const btnReset = document.getElementById('btnResetOrderFilters');
     if (btnReset) {
         btnReset.addEventListener('click', () => {
@@ -634,6 +665,38 @@ function bindOrdersEvents() {
             loadOrders();
         });
     }
+
+    // View mode toggle (Table vs Kanban Board)
+    state.ordersViewMode = localStorage.getItem('oms_orders_view') || 'table';
+    const btnTbl = document.getElementById('btnOrdersTableView');
+    const btnKbn = document.getElementById('btnOrdersKanbanView');
+    const applyViewBtnState = () => {
+        if (btnTbl) btnTbl.classList.toggle('active', state.ordersViewMode === 'table');
+        if (btnKbn) btnKbn.classList.toggle('active', state.ordersViewMode === 'kanban');
+        document.getElementById('ordersTableCard')?.classList.toggle('hidden', state.ordersViewMode !== 'table');
+        document.getElementById('ordersKanbanBoard')?.classList.toggle('hidden', state.ordersViewMode !== 'kanban');
+    };
+    applyViewBtnState();
+    if (btnTbl) {
+        btnTbl.addEventListener('click', () => {
+            state.ordersViewMode = 'table';
+            localStorage.setItem('oms_orders_view', 'table');
+            applyViewBtnState();
+        });
+    }
+    if (btnKbn) {
+        btnKbn.addEventListener('click', () => {
+            state.ordersViewMode = 'kanban';
+            localStorage.setItem('oms_orders_view', 'kanban');
+            applyViewBtnState();
+            renderOrdersKanban(state.ordersList || []);
+        });
+    }
+
+    document.getElementById('btnCloseSplitInspector')?.addEventListener('click', closeSplitInspector);
+    document.getElementById('btnExpandOrderModal')?.addEventListener('click', () => {
+        if (state.inspectedOrderId) viewOrder(state.inspectedOrderId);
+    });
 }
 
 async function loadOrders() {
@@ -666,13 +729,16 @@ async function loadOrders() {
         }
 
         const tbody = document.getElementById('ordersTableBody');
+        state.ordersList = data.orders || [];
+        renderOrdersKanban(state.ordersList);
+
         if (!data.orders.length) {
             tbody.innerHTML = '<tr><td colspan="6" class="text-center muted" style="padding:36px;"><strong>No Results Found</strong><br>Try a different search or click + Add New Order.</td></tr>';
             return;
         }
 
         tbody.innerHTML = data.orders.map(o => `
-            <tr>
+            <tr class="order-list-row ${Number(state.inspectedOrderId) === Number(o.id) ? 'order-row-selected' : ''}" data-order-id="${o.id}" style="cursor:pointer;" onclick="if (!event.target.closest('select,button,a')) inspectOrderSplit(${o.id});">
                 <td>
                     <div class="order-date-col">
                         <span class="order-date-main">${escapeHtml(String(o.created_at).slice(0, 10))}</span>
@@ -704,7 +770,7 @@ async function loadOrders() {
                 </td>
                 <td style="text-align:center;">
                     <div class="table-action-group">
-                        <button type="button" class="btn btn-view-pill btn-action-icon-only" onclick="viewOrder(${o.id})" title="View Complete Order Details">
+                        <button type="button" class="btn btn-view-pill btn-action-icon-only" onclick="inspectOrderSplit(${o.id})" title="Inspect Order">
                             <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path><circle cx="12" cy="12" r="3"></circle></svg>
                         </button>
                         ${canDo('edit_order') && ['pending', 'confirmed', 'packing', 'ready_to_dispatch'].includes(o.status) ? `
@@ -720,35 +786,6 @@ async function loadOrders() {
         `).join('');
     } catch (err) {
         showToast('Error loading orders', 'error');
-    }
-}
-
-async function runBulkQuickAction() {
-    const newStatus = document.getElementById('bulkStatusSelect').value;
-    const ids = Array.from(document.querySelectorAll('.order-row-check:checked')).map(cb => parseInt(cb.value, 10));
-    if (!ids.length) {
-        showToast('Select at least one order first', 'error');
-        return;
-    }
-    if (!newStatus) {
-        showToast('Select a bulk status first', 'error');
-        return;
-    }
-
-    try {
-        const res = await fetch('api/orders.php', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ order_ids: ids, status: newStatus, remark: 'Bulk Quick Action' }),
-        });
-        const data = await res.json();
-        if (data.status !== 'success') throw new Error(data.error);
-        showToast(`Updated ${data.updated_count} order(s) to ${newStatus}`, 'success');
-        document.getElementById('selectAllOrders').checked = false;
-        await loadOrders();
-        await loadMasterData();
-    } catch (err) {
-        showToast(err.message || 'Bulk update failed', 'error');
     }
 }
 
@@ -973,6 +1010,7 @@ async function viewOrder(orderId) {
                                                 <div class="prod-box-icon">&#128230;</div>
                                                 <div>
                                                     <strong class="v-prod-name">${escapeHtml(i.product_name)}</strong>
+                                                    ${i.variant_label ? `<span class="brand-tag-pill" style="margin-left:6px; font-size:11px;">${escapeHtml(i.variant_label)}</span>` : ''}
                                                     <div class="v-prod-sku">SKU: <code>${escapeHtml(i.sku || 'N/A')}</code></div>
                                                 </div>
                                             </div>
@@ -1057,6 +1095,9 @@ async function viewOrder(orderId) {
                         <a href="cod-reconciliation.php?order_id=${o.id}" class="btn btn-outline-primary btn-sm">
                             &#128179; Record Payment / Slip
                         </a>` : ''}
+                        <button type="button" class="btn btn-primary btn-sm" style="background:#16a34a;" onclick="closeModal(); openNotifyModal(${o.id})">
+                            &#128172; WhatsApp / SMS
+                        </button>
                         ${canDo('manage_returns') && ['dispatched', 'delivered', 'returned'].includes(o.status) ? `
                         <a href="returns.php?order_id=${o.id}" class="btn btn-delete-pill-lg" style="padding:5px 11px; font-size:12px;">
                             &#8617; Process Return / RTO
@@ -1248,14 +1289,22 @@ async function loadOrderForEdit(orderId) {
         if (o.customer_id) document.getElementById('orderCustomerId').value = o.customer_id;
         setCityComboboxValue('cityId', o.city_id);
 
-        state.orderItems = (o.items || []).map(i => ({
-            product_id: Number(i.product_id),
-            name: i.product_name,
-            sku: i.sku || '',
-            selling_price: parseFloat(i.unit_price),
-            weight_grams: Number(i.unit_weight_grams || 0),
-            quantity: Number(i.quantity || 1),
-        }));
+        state.orderItems = (o.items || []).map(i => {
+            const prod = state.products.find(p => Number(p.id) === Number(i.product_id));
+            return {
+                product_id: Number(i.product_id),
+                variant_id: i.variant_id ? Number(i.variant_id) : null,
+                variant_label: i.variant_label || '',
+                name: i.product_name,
+                sku: i.sku || (prod ? prod.sku : ''),
+                base_sku: prod ? (prod.sku || '') : (i.sku || ''),
+                selling_price: parseFloat(i.unit_price),
+                base_selling_price: prod ? parseFloat(prod.selling_price) : parseFloat(i.unit_price),
+                weight_grams: Number(i.unit_weight_grams || 0),
+                quantity: Number(i.quantity || 1),
+                variants: prod && Array.isArray(prod.variants) ? prod.variants : [],
+            };
+        });
         renderOrderItemsTable();
 
         // Channel & payment pills
@@ -1449,16 +1498,31 @@ function quickAddProduct(prodId) {
     const prod = state.products.find(p => Number(p.id) === Number(prodId));
     if (!prod) return;
 
-    const existing = state.orderItems.find(i => i.product_id === Number(prodId));
+    const variants = Array.isArray(prod.variants) ? prod.variants : [];
+    const defaultVar = variants.length ? (variants.find(v => Number(v.available_qty) > 0) || variants[0]) : null;
+    const defaultVarId = defaultVar ? Number(defaultVar.id) : null;
+
+    const existing = state.orderItems.find(i =>
+        i.product_id === Number(prodId) && (i.variant_id || null) === defaultVarId
+    );
     if (existing) {
         existing.quantity += 1;
     } else {
+        const varPrice = (defaultVar && defaultVar.price_override !== null && defaultVar.price_override !== '')
+            ? parseFloat(defaultVar.price_override)
+            : (parseFloat(prod.selling_price) || 0);
         state.orderItems.push({
             product_id: Number(prodId),
+            variant_id: defaultVarId,
+            variant_label: defaultVar ? defaultVar.variant_name : '',
             name: prod.name,
-            selling_price: parseFloat(prod.selling_price) || 0,
+            sku: (defaultVar && defaultVar.sku) ? defaultVar.sku : (prod.sku || ''),
+            base_sku: prod.sku || '',
+            selling_price: varPrice,
+            base_selling_price: parseFloat(prod.selling_price) || 0,
             weight_grams: parseInt(prod.weight_grams, 10) || 500,
             quantity: 1,
+            variants,
         });
     }
     renderOrderItemsTable();
@@ -1487,11 +1551,25 @@ function renderOrderItemsTable() {
         return;
     }
 
-    tbody.innerHTML = state.orderItems.map((item, idx) => `
+    tbody.innerHTML = state.orderItems.map((item, idx) => {
+        const hasVariants = Array.isArray(item.variants) && item.variants.length > 0;
+        const variantSelectHtml = hasVariants ? `
+            <div style="margin-top:5px;">
+                <select class="input item-variant-select" onchange="changeOrderItemVariant(${idx}, this.value)" style="padding:4px 8px; font-size:12px; height:auto; max-width:240px;">
+                    ${item.variants.map(v => `
+                        <option value="${v.id}" ${Number(item.variant_id) === Number(v.id) ? 'selected' : ''}>
+                            ${escapeHtml(v.variant_name)} (Avail: ${v.available_qty})
+                        </option>
+                    `).join('')}
+                </select>
+            </div>
+        ` : '';
+        return `
         <tr>
             <td>
                 <div style="font-weight:700; color:#0f172a; font-size:13.5px;">${escapeHtml(item.name)}</div>
                 <div style="font-size:11.5px; color:#64748b;">SKU: ${escapeHtml(item.sku || 'N/A')}</div>
+                ${variantSelectHtml}
             </td>
             <td style="text-align:center;">
                 <div class="qty-stepper">
@@ -1506,8 +1584,26 @@ function renderOrderItemsTable() {
                 <button type="button" class="btn-icon-danger" onclick="removeOrderItem(${idx})" title="Remove item">&times;</button>
             </td>
         </tr>
-    `).join('');
+    `;
+    }).join('');
     updateOrderSummary();
+}
+
+function changeOrderItemVariant(idx, variantIdStr) {
+    const item = state.orderItems[idx];
+    if (!item || !Array.isArray(item.variants)) return;
+    const vid = parseInt(variantIdStr, 10) || null;
+    const v = item.variants.find(x => Number(x.id) === vid);
+    if (!v) return;
+
+    item.variant_id = Number(v.id);
+    item.variant_label = v.variant_name;
+    item.sku = v.sku || item.base_sku || item.sku;
+    item.selling_price = (v.price_override !== null && v.price_override !== '')
+        ? parseFloat(v.price_override)
+        : (item.base_selling_price ?? item.selling_price);
+    renderOrderItemsTable();
+    calculateOrderRates();
 }
 
 function stepOrderItemQty(idx, delta) {
@@ -1683,7 +1779,11 @@ async function submitQuickOrder(e, initialStatus = 'pending') {
         shipping_address: shippingAddr,
         discount: discount,
         notes: combinedNotes,
-        items: state.orderItems.map(i => ({ product_id: i.product_id, quantity: i.quantity })),
+        items: state.orderItems.map(i => ({
+            product_id: i.product_id,
+            variant_id: i.variant_id || null,
+            quantity: i.quantity,
+        })),
     };
 
     const editOrderId = parseInt(document.getElementById('editOrderId')?.value || '0', 10);
@@ -2665,6 +2765,7 @@ async function loadDispatchQueue() {
                     <div class="table-action-group">
                         <button type="button" class="btn btn-view-pill btn-action-icon-only" title="Auto-Create Waybill (API)" onclick="dispatchSingleWaybill(${o.id})">&#9889;</button>
                         ${o.tracking_number ? `<button type="button" class="btn btn-edit-pill btn-action-icon-only" title="Sync Tracking Status" onclick="dispatchSyncSingle(${o.id})">&#8635;</button>` : ''}
+                        <button type="button" class="btn btn-edit-pill btn-action-icon-only" style="background:#ecfdf5; color:#15803d; border-color:#bbf7d0;" title="Send Tracking via WhatsApp / SMS" onclick="openNotifyModal(${o.id}, 'dispatched')">&#128172;</button>
                         <a href="print-label.php?id=${o.id}" target="_blank" class="btn btn-label-pill btn-action-icon-only" title="Print 4x6 Label">&#127991;</a>
                     </div>
                 </td>
@@ -3716,5 +3817,892 @@ async function saveStockMovement(e) {
         showToast(err.message || 'Error saving stock movement', 'error');
     } finally {
         if (btn) { btn.disabled = false; btn.textContent = 'Save Movement'; }
+    }
+}
+
+
+// ============================================================
+// --- Company & Print Settings (Admin Only) ---
+// ============================================================
+function bindSettingsEvents() {
+    document.getElementById('companySettingsForm')?.addEventListener('submit', saveCompanySettings);
+    document.getElementById('setLogoFile')?.addEventListener('change', (e) => {
+        const file = e.target.files?.[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = (ev) => {
+            const img = document.getElementById('setLogoPreview');
+            if (img) img.src = ev.target.result;
+        };
+        reader.readAsDataURL(file);
+    });
+}
+
+async function loadCompanySettings() {
+    try {
+        const res = await fetch('api/settings.php');
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to load settings');
+        const s = data.settings || {};
+
+        document.getElementById('setCompanyName').value = s.name || '';
+        document.getElementById('setCompanyPhone').value = s.phone || '';
+        document.getElementById('setCompanyEmail').value = s.email || '';
+        document.getElementById('setCompanyAddress').value = s.address || '';
+        document.getElementById('setInvoiceFooter').value = s.invoice_footer || '';
+        document.getElementById('setLabelNote').value = s.label_note || '';
+        if (document.getElementById('setSmsApiUrl')) document.getElementById('setSmsApiUrl').value = s.sms_api_url || '';
+        if (document.getElementById('setSmsApiKey')) document.getElementById('setSmsApiKey').value = s.sms_api_key || '';
+        if (document.getElementById('setSmsSenderId')) document.getElementById('setSmsSenderId').value = s.sms_sender_id || 'HetxaOMS';
+        const img = document.getElementById('setLogoPreview');
+        if (img && s.logo_path) img.src = s.logo_path;
+    } catch (err) {
+        showToast(err.message || 'Error loading settings', 'error');
+    }
+}
+
+async function saveCompanySettings(e) {
+    e.preventDefault();
+    const form = document.getElementById('companySettingsForm');
+    const fd = new FormData(form);
+    const btn = document.getElementById('btnSaveSettings');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+
+    try {
+        const res = await fetch('api/settings.php', { method: 'POST', body: fd });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to save settings');
+
+        showToast(data.message || 'Settings saved!', 'success');
+        if (data.settings?.logo_path) {
+            const img = document.getElementById('setLogoPreview');
+            if (img) img.src = data.settings.logo_path;
+        }
+        document.getElementById('setResetLogo').checked = false;
+        setTimeout(() => window.location.reload(), 650);
+    } catch (err) {
+        showToast(err.message || 'Error saving settings', 'error');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Save Company Settings'; }
+    }
+}
+
+
+// ============================================================
+// --- Workspace Shell: Sidebar Collapse, Mobile Drawer & Ctrl+K ---
+// ============================================================
+function initWorkspaceShell() {
+    // 1. Dual-Column Sidebar: Rail Collapse, Accordion (+ / -) & Profile Popover
+    const setSidebarCollapsed = (collapsed) => {
+        document.body.classList.toggle('sidebar-is-collapsed', collapsed);
+        try { localStorage.setItem('oms_sidebar_collapsed', collapsed ? '1' : '0'); } catch (e) {}
+    };
+
+    const btnRailBrand = document.getElementById('btnSidebarCollapse');
+    const btnPanelClose = document.getElementById('btnPanelCollapse');
+    if (btnRailBrand) {
+        btnRailBrand.addEventListener('click', () => {
+            setSidebarCollapsed(!document.body.classList.contains('sidebar-is-collapsed'));
+        });
+    }
+    if (btnPanelClose) {
+        btnPanelClose.addEventListener('click', () => setSidebarCollapsed(true));
+    }
+
+    const navMenu = document.getElementById('sidebarNavMenu');
+    const saveOpenGroups = () => {
+        if (!navMenu) return;
+        try {
+            const openKeys = Array.from(navMenu.querySelectorAll('.px-acc-group.is-open[data-group]'))
+                .map(g => g.getAttribute('data-group'));
+            localStorage.setItem('oms_px_open_groups', JSON.stringify(openKeys));
+        } catch (e) {}
+    };
+
+    if (navMenu) {
+        // + / - Accordion toggles
+        navMenu.querySelectorAll('.px-acc-header').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const grp = btn.closest('.px-acc-group');
+                if (!grp) return;
+                const isOpen = grp.classList.toggle('is-open');
+                btn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+                saveOpenGroups();
+            });
+        });
+
+        // Prevent redundant reload when clicking already-active link
+        navMenu.querySelectorAll('a.px-sub-item, a.px-overview-link').forEach(link => {
+            link.addEventListener('click', (e) => {
+                if (
+                    link.classList.contains('active') &&
+                    !e.ctrlKey && !e.metaKey && !e.shiftKey &&
+                    link.href === window.location.href
+                ) {
+                    e.preventDefault();
+                }
+            });
+        });
+    }
+
+    // Left Rail section icon click -> expand panel & focus that section's accordion
+    document.querySelectorAll('.px-rail-btn[data-rail-group]').forEach(btn => {
+        if (btn.tagName === 'A') return; // Dashboard link navigates directly
+        btn.addEventListener('click', () => {
+            const targetKey = btn.getAttribute('data-rail-group');
+            setSidebarCollapsed(false);
+            if (!navMenu) return;
+            navMenu.querySelectorAll('.px-acc-group[data-group]').forEach(grp => {
+                const match = grp.getAttribute('data-group') === targetKey;
+                grp.classList.toggle('is-open', match);
+                const hdr = grp.querySelector('.px-acc-header');
+                if (hdr) hdr.setAttribute('aria-expanded', match ? 'true' : 'false');
+            });
+            document.querySelectorAll('.px-rail-btn[data-rail-group]').forEach(b => {
+                b.classList.toggle('active', b === btn);
+            });
+            saveOpenGroups();
+        });
+    });
+
+    // Rail Bottom Quick Search & Floating Profile Popover
+    document.getElementById('btnRailQuickSearch')?.addEventListener('click', openCommandPalette);
+    const btnProfile = document.getElementById('btnRailProfile');
+    const popEl = document.getElementById('railProfilePopover');
+    if (btnProfile && popEl) {
+        btnProfile.addEventListener('click', (e) => {
+            e.stopPropagation();
+            popEl.classList.toggle('hidden');
+        });
+        document.addEventListener('click', (e) => {
+            if (!popEl.classList.contains('hidden') && !popEl.contains(e.target) && e.target !== btnProfile) {
+                popEl.classList.add('hidden');
+            }
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && !popEl.classList.contains('hidden')) {
+                popEl.classList.add('hidden');
+            }
+        });
+    }
+    document.getElementById('btnPopShortcut')?.addEventListener('click', () => {
+        popEl?.classList.add('hidden');
+        openCommandPalette();
+    });
+
+    // Topbar Profile Dropdown Menu
+    const btnTopProf = document.getElementById('btnTopbarProfile');
+    const topProfMenu = document.getElementById('topbarProfileMenu');
+    if (btnTopProf && topProfMenu) {
+        btnTopProf.addEventListener('click', (e) => {
+            e.stopPropagation();
+            topProfMenu.classList.toggle('hidden');
+        });
+        document.addEventListener('click', (e) => {
+            if (!topProfMenu.classList.contains('hidden') && !topProfMenu.contains(e.target) && !btnTopProf.contains(e.target)) {
+                topProfMenu.classList.add('hidden');
+            }
+        });
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && !topProfMenu.classList.contains('hidden')) {
+                topProfMenu.classList.add('hidden');
+            }
+        });
+    }
+
+    // 2. Mobile Navigation Drawer
+    const btnMob = document.getElementById('btnMobileNav');
+    const mobBackdrop = document.getElementById('mobileSidebarBackdrop');
+    if (btnMob) {
+        btnMob.addEventListener('click', () => document.body.classList.toggle('mobile-sidebar-open'));
+    }
+    if (mobBackdrop) {
+        mobBackdrop.addEventListener('click', () => document.body.classList.remove('mobile-sidebar-open'));
+    }
+
+    // 3. Global Ctrl+K / Cmd+K Command Palette
+    const btnCmd = document.getElementById('btnOpenCmdPalette');
+    const cmdModal = document.getElementById('cmdPaletteModal');
+    const cmdInput = document.getElementById('cmdSearchInput');
+    if (btnCmd) btnCmd.addEventListener('click', openCommandPalette);
+    if (cmdModal) {
+        cmdModal.addEventListener('click', (e) => {
+            if (e.target === cmdModal) closeCommandPalette();
+        });
+    }
+    if (cmdInput) {
+        cmdInput.addEventListener('input', debounce(() => renderCommandResults(cmdInput.value), 180));
+        cmdInput.addEventListener('keydown', handleCommandKeydown);
+    }
+
+    document.addEventListener('keydown', (e) => {
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            if (cmdModal && cmdModal.classList.contains('hidden')) openCommandPalette();
+            else closeCommandPalette();
+        } else if (e.key === 'Escape' && cmdModal && !cmdModal.classList.contains('hidden')) {
+            closeCommandPalette();
+        }
+    });
+}
+
+function getAllowedPagesForPalette() {
+    const pages = [
+        { label: 'Dashboard', desc: 'Net Profit, Sales & Alerts', href: 'index.php', icon: '📊', perm: 'view_dashboard' },
+        { label: 'Reports & Export', desc: 'Sales, P&L, COD & Product Velocity CSV/PDF', href: 'reports.php', icon: '📑', perm: 'view_reports' },
+        { label: 'Add New Order', desc: 'Create order with live courier rates', href: 'add-order.php', icon: '➕', perm: 'create_order' },
+        { label: 'Orders Workspace', desc: 'Table, Kanban Pipeline & Inspector', href: 'orders.php', icon: '📦', perm: 'view_orders' },
+        { label: 'Payments & COD', desc: 'COD Reconciliation & Bank Slips', href: 'cod-reconciliation.php', icon: '💳', perm: 'manage_payments' },
+        { label: 'Returns & RTO', desc: 'Process returns & good/damaged restock', href: 'returns.php', icon: '↩️', perm: 'manage_returns' },
+        { label: 'Products Catalog', desc: 'Manage products, cost & variants', href: 'products.php', icon: '🏷️', perm: 'view_products' },
+        { label: 'Inventory & Stock', desc: 'Low stock alerts & movement log', href: 'inventory.php', icon: '📈', perm: 'manage_inventory' },
+        { label: 'Customers', desc: 'Customer directory & RTO risk', href: 'customers.php', icon: '👥', perm: 'view_customers' },
+        { label: 'Dispatch & Manifest', desc: 'Waybills & Koombiyo/Domex CSV', href: 'dispatch.php', icon: '🚚', perm: 'dispatch_orders' },
+        { label: 'Rate Calculator', desc: 'Compare Sri Lankan courier rates', href: 'rate-calculator.php', icon: '⚖️', perm: null },
+        { label: 'Courier Rate Slabs', desc: 'Edit 1st Kg, Extra Kg & COD % per zone', href: 'courier-rates.php', icon: '💲', perm: 'manage_settings' },
+        { label: 'Users & Roles', desc: 'Staff accounts & RBAC matrix', href: 'users.php', icon: '🛡️', perm: 'manage_users' },
+        { label: 'Company Settings', desc: 'Store logo, address & invoice footer', href: 'settings.php', icon: '⚙️', perm: 'manage_settings' },
+    ];
+    return pages.filter(p => !p.perm || canDo(p.perm));
+}
+
+function openCommandPalette() {
+    const modal = document.getElementById('cmdPaletteModal');
+    const input = document.getElementById('cmdSearchInput');
+    if (!modal || !input) return;
+    modal.classList.remove('hidden');
+    input.value = '';
+    renderCommandResults('');
+    setTimeout(() => input.focus(), 20);
+}
+
+function closeCommandPalette() {
+    document.getElementById('cmdPaletteModal')?.classList.add('hidden');
+}
+
+async function renderCommandResults(rawQuery) {
+    const listEl = document.getElementById('cmdResultsList');
+    if (!listEl) return;
+    const q = (rawQuery || '').trim().toLowerCase();
+    const pages = getAllowedPagesForPalette().filter(p =>
+        !q || p.label.toLowerCase().includes(q) || p.desc.toLowerCase().includes(q)
+    );
+
+    let html = '';
+    if (pages.length) {
+        html += '<div class="cmd-group-title">Quick Navigation</div>';
+        html += pages.slice(0, 6).map((p, idx) => `
+            <a href="${p.href}" class="cmd-item-row ${idx === 0 ? 'active' : ''}">
+                <div class="cmd-item-left">
+                    <span class="cmd-item-icon">${p.icon}</span>
+                    <div>
+                        <div style="font-weight:700; font-size:13px;">${escapeHtml(p.label)}</div>
+                        <div style="font-size:11.5px; color:#64748b;">${escapeHtml(p.desc)}</div>
+                    </div>
+                </div>
+                <span class="cmd-item-meta">PAGE</span>
+            </a>
+        `).join('');
+    }
+
+    if (q.length >= 2 && canDo('view_orders')) {
+        try {
+            const res = await fetch(`api/orders.php?q=${encodeURIComponent(q)}&page_size=5`);
+            const data = await res.json();
+            if (data.status === 'success' && Array.isArray(data.orders) && data.orders.length) {
+                html += '<div class="cmd-group-title">Matching Orders</div>';
+                html += data.orders.map(o => `
+                    <a href="orders.php?status=&q=${encodeURIComponent(o.order_number)}" class="cmd-item-row" onclick="if (document.getElementById('ordersTableBody')) { event.preventDefault(); closeCommandPalette(); inspectOrderSplit(${o.id}); }">
+                        <div class="cmd-item-left">
+                            <span class="cmd-item-icon">&#128230;</span>
+                            <div>
+                                <div style="font-weight:700; font-size:13px;">${escapeHtml(o.order_number)} &mdash; ${escapeHtml(o.customer_name)}</div>
+                                <div style="font-size:11.5px; color:#64748b;">${escapeHtml(o.customer_phone)} &bull; ${escapeHtml(o.status)}</div>
+                            </div>
+                        </div>
+                        <span class="cmd-item-meta">Rs. ${formatMoney(o.total_amount)}</span>
+                    </a>
+                `).join('');
+            }
+        } catch (e) {}
+    }
+
+    if (!html) {
+        html = '<div style="text-align:center; padding:26px; color:#64748b;">No matching pages or orders found.</div>';
+    }
+    listEl.innerHTML = html;
+}
+
+function handleCommandKeydown(e) {
+    const items = Array.from(document.querySelectorAll('#cmdResultsList .cmd-item-row'));
+    if (!items.length) return;
+    let cur = items.findIndex(el => el.classList.contains('active'));
+    if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (cur >= 0) items[cur].classList.remove('active');
+        cur = (cur + 1) % items.length;
+        items[cur].classList.add('active');
+        items[cur].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (cur >= 0) items[cur].classList.remove('active');
+        cur = (cur - 1 + items.length) % items.length;
+        items[cur].classList.add('active');
+        items[cur].scrollIntoView({ block: 'nearest' });
+    } else if (e.key === 'Enter' && cur >= 0) {
+        e.preventDefault();
+        items[cur].click();
+    }
+}
+
+// ============================================================
+// --- Orders Kanban Pipeline & Split-Pane Order Inspector ---
+// ============================================================
+const KANBAN_STAGES = [
+    { key: 'pending', label: 'Pending' },
+    { key: 'confirmed', label: 'Confirmed' },
+    { key: 'packing', label: 'Packing' },
+    { key: 'ready_to_dispatch', label: 'Ready Dispatch' },
+    { key: 'dispatched', label: 'Dispatched' },
+    { key: 'delivered', label: 'Delivered' },
+];
+
+function renderOrdersKanban(orders) {
+    const board = document.getElementById('ordersKanbanBoard');
+    if (!board) return;
+
+    const canUpdate = canDo('update_order_status');
+    board.innerHTML = KANBAN_STAGES.map(st => {
+        const colOrders = (orders || []).filter(o => o.status === st.key);
+        return `
+            <div class="kanban-col" data-status="${st.key}"
+                 ondragover="event.preventDefault(); this.classList.add('drag-over');"
+                 ondragleave="this.classList.remove('drag-over');"
+                 ondrop="handleKanbanDrop(event, '${st.key}', this)">
+                <div class="kanban-col-head">
+                    <span class="kanban-col-title">${escapeHtml(st.label)}</span>
+                    <span class="kanban-col-count">${colOrders.length}</span>
+                </div>
+                <div class="kanban-cards-wrap">
+                    ${colOrders.length ? colOrders.map(o => `
+                        <div class="kanban-card ${Number(state.inspectedOrderId) === Number(o.id) ? 'selected' : ''}"
+                             draggable="${canUpdate ? 'true' : 'false'}"
+                             ondragstart="event.dataTransfer.setData('text/plain', '${o.id}')"
+                             onclick="inspectOrderSplit(${o.id})">
+                            <div class="kanban-card-top">
+                                <span class="order-code-badge" style="font-size:11.5px;">${escapeHtml(o.order_number)}</span>
+                                <span class="channel-badge channel-${escapeHtml(o.source_channel)}" style="font-size:10px;">${escapeHtml(o.source_channel)}</span>
+                            </div>
+                            <div class="kanban-card-name">${escapeHtml(o.customer_name)}</div>
+                            <div class="kanban-card-meta">
+                                <span>${escapeHtml(o.city_name || '-')}</span>
+                                <span>${escapeHtml(String(o.created_at).slice(5, 10))}</span>
+                            </div>
+                            <div class="kanban-card-foot">
+                                <strong class="order-amount-text" style="font-size:13px;">Rs. ${formatMoney(o.total_amount)}</strong>
+                                <span class="muted" style="font-size:11px; text-transform:uppercase;">${escapeHtml(o.payment_method)}</span>
+                            </div>
+                        </div>
+                    `).join('') : '<div class="muted" style="font-size:11.5px; text-align:center; padding:24px 6px;">Drop orders here</div>'}
+                </div>
+            </div>
+        `;
+    }).join('');
+}
+
+async function handleKanbanDrop(e, newStatus, colEl) {
+    e.preventDefault();
+    colEl.classList.remove('drag-over');
+    if (!canDo('update_order_status')) return;
+    const orderId = parseInt(e.dataTransfer.getData('text/plain'), 10);
+    if (!orderId) return;
+    await updateOrderStatus(orderId, newStatus);
+    if (Number(state.inspectedOrderId) === orderId) {
+        inspectOrderSplit(orderId);
+    }
+}
+
+async function inspectOrderSplit(orderId) {
+    const grid = document.getElementById('ordersWorkspaceGrid');
+    const pane = document.getElementById('orderSplitInspector');
+    const body = document.getElementById('splitInspectorBody');
+    const foot = document.getElementById('splitInspectorFoot');
+    const numEl = document.getElementById('inspectorOrderNum');
+
+    // Fallback to modal if not on orders workspace page
+    if (!grid || !pane || !body) {
+        return viewOrder(orderId);
+    }
+
+    state.inspectedOrderId = Number(orderId);
+    document.querySelectorAll('.order-list-row').forEach(tr => {
+        tr.classList.toggle('order-row-selected', Number(tr.dataset.orderId) === Number(orderId));
+    });
+
+    grid.classList.add('has-inspector');
+    pane.classList.remove('hidden');
+    body.innerHTML = '<div class="skeleton-line" style="margin-bottom:10px;"></div><div class="skeleton-line" style="width:75%; margin-bottom:10px;"></div><div class="skeleton-line" style="width:55%;"></div>';
+
+    try {
+        const res = await fetch(`api/orders.php?id=${orderId}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error);
+        const o = data.data;
+
+        if (numEl) numEl.textContent = `#${o.order_number}`;
+
+        body.innerHTML = `
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
+                <span class="status-pill status-${o.status}">${escapeHtml(String(o.status).replace(/_/g, ' '))}</span>
+                <span class="muted" style="font-size:11.5px;">${escapeHtml(o.created_at)}</span>
+            </div>
+
+            <div style="padding:12px; background:#faf9f6; border:1px solid var(--border); border-radius:12px; margin-bottom:12px;">
+                <div style="font-size:11px; font-weight:800; color:#64748b; text-transform:uppercase; margin-bottom:4px;">Customer &amp; Delivery</div>
+                <strong style="font-size:14px; color:#111317;">${escapeHtml(o.customer_name)}</strong>
+                <div style="font-size:12.5px; color:#475569; margin-top:2px;">&#128222; ${escapeHtml(o.customer_phone)} &bull; ${escapeHtml(o.city_name || '')}</div>
+                <div style="font-size:12px; color:#64748b; margin-top:4px;">${escapeHtml(o.shipping_address)}</div>
+            </div>
+
+            <div style="padding:12px; background:#faf9f6; border:1px solid var(--border); border-radius:12px; margin-bottom:12px;">
+                <div style="font-size:11px; font-weight:800; color:#64748b; text-transform:uppercase; margin-bottom:6px;">Items (${(o.items || []).length})</div>
+                ${(o.items || []).map(i => `
+                    <div style="display:flex; justify-content:space-between; font-size:12.5px; padding:4px 0; border-bottom:1px dashed var(--border);">
+                        <div>
+                            <strong>${i.quantity}&times;</strong> ${escapeHtml(i.product_name)}
+                            ${i.variant_label ? `<span class="brand-tag-pill" style="font-size:10.5px; margin-left:4px;">${escapeHtml(i.variant_label)}</span>` : ''}
+                        </div>
+                        <strong style="font-family:var(--font-mono);">Rs. ${formatMoney(i.line_total)}</strong>
+                    </div>
+                `).join('')}
+                <div style="display:flex; justify-content:space-between; margin-top:8px; font-size:14px;">
+                    <strong>Total Payable:</strong>
+                    <strong style="color:var(--primary); font-family:var(--font-mono);">Rs. ${formatMoney(o.total_amount)}</strong>
+                </div>
+                <div class="muted" style="font-size:11.5px; margin-top:3px;">
+                    Payment: <strong style="text-transform:uppercase;">${escapeHtml(o.payment_method)}</strong>
+                    ${o.courier_name ? ` &bull; Courier: <strong>${escapeHtml(o.courier_name)}</strong>` : ''}
+                    ${o.tracking_number ? ` &bull; AWB: <code>${escapeHtml(o.tracking_number)}</code>` : ''}
+                </div>
+            </div>
+
+            ${o.history && o.history.length ? `
+            <div style="font-size:11px; font-weight:800; color:#64748b; text-transform:uppercase; margin-bottom:6px;">Recent Timeline</div>
+            <div style="display:flex; flex-direction:column; gap:6px;">
+                ${o.history.slice(0, 4).map(h => `
+                    <div style="font-size:12px; padding:7px 10px; background:#ffffff; border:1px solid var(--border); border-radius:9px;">
+                        <div style="display:flex; justify-content:space-between;">
+                            <strong style="text-transform:capitalize;">${escapeHtml(String(h.new_status || '').replace(/_/g, ' '))}</strong>
+                            <span class="muted" style="font-size:11px;">${escapeHtml(String(h.changed_at).slice(0, 16))}</span>
+                        </div>
+                        ${h.remark ? `<div class="muted" style="font-size:11.5px; margin-top:2px;">${escapeHtml(h.remark)}</div>` : ''}
+                    </div>
+                `).join('')}
+            </div>` : ''}
+        `;
+
+        if (foot) {
+            foot.innerHTML = `
+                <a href="print-label.php?id=${o.id}" target="_blank" class="btn btn-primary btn-sm">&#127991; 4&times;6 Label</a>
+                <a href="print-invoice.php?id=${o.id}" target="_blank" class="btn btn-outline-primary btn-sm">&#128424; Invoice</a>
+                <button type="button" class="btn btn-primary btn-sm" style="background:#16a34a;" onclick="openNotifyModal(${o.id})">&#128172; Notify</button>
+                ${canDo('edit_order') && ['pending', 'confirmed', 'packing', 'ready_to_dispatch'].includes(o.status) ? `<a href="add-order.php?edit=${o.id}" class="btn btn-secondary btn-sm">&#9998; Edit</a>` : ''}
+                ${canDo('manage_payments') ? `<a href="cod-reconciliation.php?order_id=${o.id}" class="btn btn-outline-primary btn-sm">&#128179; Payment</a>` : ''}
+            `;
+        }
+    } catch (err) {
+        body.innerHTML = `<div class="muted">${escapeHtml(err.message || 'Failed to inspect order')}</div>`;
+    }
+}
+
+function closeSplitInspector() {
+    state.inspectedOrderId = null;
+    document.getElementById('ordersWorkspaceGrid')?.classList.remove('has-inspector');
+    document.getElementById('orderSplitInspector')?.classList.add('hidden');
+    document.querySelectorAll('.order-row-selected').forEach(el => el.classList.remove('order-row-selected'));
+}
+
+
+// ============================================================
+// --- WhatsApp / SMS Customer Notifications ---
+// ============================================================
+let activeNotifyTemplates = [];
+
+async function openNotifyModal(orderId, preferredTemplateKey = null) {
+    const modal = document.getElementById('notifyModal');
+    if (!modal) return;
+    document.getElementById('notifyOrderId').value = String(orderId);
+    document.getElementById('notifyModalTitle').textContent = 'Send Customer Notification';
+    document.getElementById('notifyMessage').value = 'Loading templates...';
+    document.getElementById('notifyHistoryList').innerHTML = '<div class="muted" style="font-size:12px;">Loading history...</div>';
+    modal.classList.remove('hidden');
+
+    try {
+        const res = await fetch(`api/notifications.php?order_id=${orderId}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to load notification templates');
+
+        const o = data.order;
+        document.getElementById('notifyModalTitle').textContent = `Notify Customer — #${o.order_number}`;
+        document.getElementById('notifyModalSub').textContent = `${o.customer_name} (${o.customer_phone})`;
+        document.getElementById('notifyPhone').value = o.customer_phone || '';
+
+        const modeBadge = document.getElementById('notifySmsModeBadge');
+        if (modeBadge) {
+            modeBadge.textContent = data.sms_mode === 'live' ? 'SMS Gateway: Live API' : 'SMS Mode: Sandbox (No Gateway URL)';
+        }
+
+        activeNotifyTemplates = data.templates || [];
+        let defaultKey = preferredTemplateKey;
+        if (!defaultKey) {
+            if (o.status === 'dispatched') defaultKey = 'dispatched';
+            else if (o.status === 'packing' || o.status === 'ready_to_dispatch') defaultKey = 'packing';
+            else if (o.status === 'delivered') defaultKey = 'delivered';
+            else defaultKey = 'confirmed';
+        }
+
+        const tabsEl = document.getElementById('notifyTemplateTabs');
+        tabsEl.innerHTML = activeNotifyTemplates.map(t => `
+            <button type="button" class="subtab-btn ${t.key === defaultKey ? 'active' : ''}" data-tpl="${escapeHtml(t.key)}" style="padding:5px 11px; font-size:12px;" onclick="selectNotifyTemplate('${escapeHtml(t.key)}')">
+                ${escapeHtml(t.label)}
+            </button>
+        `).join('');
+
+        selectNotifyTemplate(defaultKey);
+
+        const logs = data.logs || [];
+        const histEl = document.getElementById('notifyHistoryList');
+        if (!logs.length) {
+            histEl.innerHTML = '<div class="muted" style="font-size:12px;">No notifications sent for this order yet.</div>';
+        } else {
+            histEl.innerHTML = logs.map(l => `
+                <div style="font-size:11.5px; padding:7px 10px; background:#faf9f6; border:1px solid var(--border); border-radius:8px;">
+                    <div style="display:flex; justify-content:space-between; margin-bottom:2px;">
+                        <strong style="text-transform:uppercase;">${escapeHtml(l.channel)} &bull; ${escapeHtml(l.delivery_status)}</strong>
+                        <span class="muted">${escapeHtml(l.created_at)}</span>
+                    </div>
+                    <div class="muted">${escapeHtml(l.message_text.slice(0, 110))}${l.message_text.length > 110 ? '...' : ''}</div>
+                </div>
+            `).join('');
+        }
+    } catch (err) {
+        showToast(err.message || 'Failed to load notifications', 'error');
+    }
+}
+
+function selectNotifyTemplate(key) {
+    document.getElementById('notifyTemplateKey').value = key;
+    document.querySelectorAll('#notifyTemplateTabs .subtab-btn').forEach(b => {
+        b.classList.toggle('active', b.dataset.tpl === key);
+    });
+    const tpl = activeNotifyTemplates.find(t => t.key === key) || activeNotifyTemplates[0];
+    if (tpl) {
+        document.getElementById('notifyMessage').value = tpl.text;
+    }
+}
+
+function closeNotifyModal() {
+    document.getElementById('notifyModal')?.classList.add('hidden');
+}
+
+async function sendOrderNotification(channel) {
+    const orderId = parseInt(document.getElementById('notifyOrderId').value || '0', 10);
+    const phone = document.getElementById('notifyPhone').value.trim();
+    const message = document.getElementById('notifyMessage').value.trim();
+    const tplKey = document.getElementById('notifyTemplateKey').value || 'custom';
+
+    if (!orderId || !phone || !message) {
+        showToast('Phone and message cannot be empty', 'error');
+        return;
+    }
+
+    try {
+        const res = await fetch('api/notifications.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+                order_id: orderId,
+                channel,
+                template_key: tplKey,
+                recipient_phone: phone,
+                message_text: message,
+            }),
+        });
+        const data = await res.json();
+        if (channel === 'whatsapp' && data.wa_url) {
+            window.open(data.wa_url, '_blank', 'noopener');
+        }
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to send notification');
+        showToast(data.message || 'Notification sent!', 'success');
+        openNotifyModal(orderId, tplKey);
+    } catch (err) {
+        showToast(err.message || 'Notification failed', 'error');
+    }
+}
+
+// ============================================================
+// --- Reports & CSV / Excel / PDF Export Center ---
+// ============================================================
+function bindReportsEvents() {
+    state.reportType = 'sales';
+
+    document.querySelectorAll('.subtab-btn[data-reptype]').forEach(btn => {
+        btn.addEventListener('click', () => {
+            document.querySelectorAll('.subtab-btn[data-reptype]').forEach(b => b.classList.remove('active'));
+            btn.classList.add('active');
+            state.reportType = btn.dataset.reptype;
+            const isVelocity = state.reportType === 'product_velocity';
+            document.getElementById('repCourierGroup')?.classList.toggle('hidden', isVelocity);
+            document.getElementById('repStatusGroup')?.classList.toggle('hidden', isVelocity || state.reportType === 'cod_settlement');
+            loadReportData();
+        });
+    });
+
+    const courSel = document.getElementById('repCourierFilter');
+    if (courSel && state.couriers.length) {
+        courSel.innerHTML = '<option value="">All Couriers</option>' +
+            state.couriers.map(c => `<option value="${c.id}">${escapeHtml(c.name)}</option>`).join('');
+    }
+
+    document.getElementById('repQuickRange')?.addEventListener('change', () => {
+        const val = document.getElementById('repQuickRange').value;
+        const fromEl = document.getElementById('repFromDate');
+        const toEl = document.getElementById('repToDate');
+        const today = new Date();
+        const fmt = d => d.toISOString().slice(0, 10);
+
+        if (val === 'all') {
+            fromEl.value = '';
+            toEl.value = '';
+        } else if (val === 'today') {
+            fromEl.value = fmt(today);
+            toEl.value = fmt(today);
+        } else if (val === '7days') {
+            const d = new Date(today);
+            d.setDate(d.getDate() - 6);
+            fromEl.value = fmt(d);
+            toEl.value = fmt(today);
+        } else if (val === '30days') {
+            const d = new Date(today);
+            d.setDate(d.getDate() - 29);
+            fromEl.value = fmt(d);
+            toEl.value = fmt(today);
+        } else if (val === 'month') {
+            const d = new Date(today.getFullYear(), today.getMonth(), 1);
+            fromEl.value = fmt(d);
+            toEl.value = fmt(today);
+        }
+        loadReportData();
+    });
+
+    document.getElementById('btnRunReport')?.addEventListener('click', loadReportData);
+    document.getElementById('btnExportReportCsv')?.addEventListener('click', () => {
+        const qs = buildReportQueryParams().toString();
+        window.location.href = `api/reports.php?${qs}&export=csv`;
+    });
+    document.getElementById('btnPrintReportPdf')?.addEventListener('click', () => window.print());
+}
+
+function buildReportQueryParams() {
+    const params = new URLSearchParams();
+    params.set('type', state.reportType || 'sales');
+    const fromDate = document.getElementById('repFromDate')?.value || '';
+    const toDate = document.getElementById('repToDate')?.value || '';
+    const courierId = document.getElementById('repCourierFilter')?.value || '';
+    const status = document.getElementById('repStatusFilter')?.value || '';
+    if (fromDate) params.set('from_date', fromDate);
+    if (toDate) params.set('to_date', toDate);
+    if (courierId) params.set('courier_id', courierId);
+    if (status) params.set('status', status);
+    return params;
+}
+
+async function loadReportData() {
+    const tbody = document.getElementById('reportTableBody');
+    const thead = document.getElementById('reportTableHead');
+    const kpiGrid = document.getElementById('reportKpiGrid');
+    if (!tbody || !thead) return;
+
+    const params = buildReportQueryParams();
+    const titles = {
+        sales: 'Sales Report',
+        profit_loss: 'Profit & Loss Report',
+        cod_settlement: 'Courier-wise COD Settlement Report',
+        product_velocity: 'Top & Slow Moving Products Report',
+    };
+    const titleEl = document.getElementById('printReportTitle');
+    if (titleEl) titleEl.textContent = titles[state.reportType] || 'Report';
+
+    try {
+        const res = await fetch(`api/reports.php?${params.toString()}`);
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to load report');
+
+        if (kpiGrid) {
+            kpiGrid.innerHTML = (data.kpis || []).map(k => `
+                <div class="kpi-card-clean">
+                    <div class="kpi-clean-label">${escapeHtml(k.label)}</div>
+                    <div class="kpi-clean-val" style="font-family:var(--font-mono);">${k.is_money ? 'Rs. ' + formatMoney(k.value) : escapeHtml(String(k.value))}</div>
+                </div>
+            `).join('');
+        }
+
+        const rows = data.rows || [];
+        if (state.reportType === 'profit_loss') {
+            thead.innerHTML = '<tr><th>DATE</th><th>ORDER #</th><th>CUSTOMER</th><th style="text-align:right;">NET SALES</th><th style="text-align:right;">COGS</th><th style="text-align:right;">NET PROFIT</th><th style="text-align:center;">MARGIN</th></tr>';
+            tbody.innerHTML = rows.length ? rows.map(r => `
+                <tr>
+                    <td>${escapeHtml(r.order_date)}</td>
+                    <td><span class="order-code-badge">${escapeHtml(r.order_number)}</span></td>
+                    <td><strong>${escapeHtml(r.customer_name)}</strong></td>
+                    <td style="text-align:right; font-family:var(--font-mono);">Rs. ${formatMoney(r.net_sales)}</td>
+                    <td style="text-align:right; font-family:var(--font-mono);">Rs. ${formatMoney(r.total_cogs)}</td>
+                    <td style="text-align:right; font-family:var(--font-mono); color:${Number(r.net_profit) >= 0 ? '#15803d' : '#dc2626'}; font-weight:800;">Rs. ${formatMoney(r.net_profit)}</td>
+                    <td style="text-align:center;"><span class="stock-qty-pill ${Number(r.margin_pct) >= 20 ? 'stock-ok' : 'stock-low'}">${r.margin_pct}%</span></td>
+                </tr>
+            `).join('') : '<tr><td colspan="7" class="empty-cell">No records found for this date range.</td></tr>';
+        } else if (state.reportType === 'cod_settlement') {
+            thead.innerHTML = '<tr><th>COURIER</th><th style="text-align:center;">ORDERS</th><th style="text-align:right;">TOTAL COD</th><th style="text-align:right;">PENDING</th><th style="text-align:right;">RECEIVED</th><th style="text-align:right;">SETTLED TO BANK</th></tr>';
+            tbody.innerHTML = rows.length ? rows.map(r => `
+                <tr>
+                    <td><strong>${escapeHtml(r.courier_name)}</strong></td>
+                    <td style="text-align:center;">${r.total_cod_orders}</td>
+                    <td style="text-align:right; font-family:var(--font-mono); font-weight:700;">Rs. ${formatMoney(r.total_cod_amount)}</td>
+                    <td style="text-align:right; font-family:var(--font-mono); color:#b45309;">Rs. ${formatMoney(r.pending_amount)} (${r.pending_count})</td>
+                    <td style="text-align:right; font-family:var(--font-mono); color:#1d4ed8;">Rs. ${formatMoney(r.received_amount)} (${r.received_count})</td>
+                    <td style="text-align:right; font-family:var(--font-mono); color:#15803d; font-weight:800;">Rs. ${formatMoney(r.settled_amount)} (${r.settled_count})</td>
+                </tr>
+            `).join('') : '<tr><td colspan="6" class="empty-cell">No COD records found.</td></tr>';
+        } else if (state.reportType === 'product_velocity') {
+            thead.innerHTML = '<tr><th>SKU</th><th>PRODUCT</th><th style="text-align:center;">UNITS SOLD</th><th style="text-align:right;">REVENUE</th><th style="text-align:right;">PROFIT</th><th style="text-align:center;">AVAIL STOCK</th><th style="text-align:center;">VELOCITY</th></tr>';
+            tbody.innerHTML = rows.length ? rows.map(r => `
+                <tr>
+                    <td><code>${escapeHtml(r.sku)}</code></td>
+                    <td><strong>${escapeHtml(r.product_name)}</strong><div class="cust-meta-sub">${escapeHtml(r.category_name || '')}</div></td>
+                    <td style="text-align:center;"><strong style="font-size:14px;">${r.units_sold}</strong></td>
+                    <td style="text-align:right; font-family:var(--font-mono);">Rs. ${formatMoney(r.revenue)}</td>
+                    <td style="text-align:right; font-family:var(--font-mono); color:#15803d; font-weight:700;">Rs. ${formatMoney(r.profit)}</td>
+                    <td style="text-align:center;">${r.available_qty}</td>
+                    <td style="text-align:center;"><span class="stock-qty-pill ${Number(r.units_sold) >= 5 ? 'stock-ok' : (Number(r.units_sold) >= 1 ? 'stock-low' : 'stock-out')}">${escapeHtml(r.velocity)}</span></td>
+                </tr>
+            `).join('') : '<tr><td colspan="7" class="empty-cell">No product data found.</td></tr>';
+        } else {
+            thead.innerHTML = '<tr><th>DATE</th><th>ORDER #</th><th>CUSTOMER</th><th>COURIER / AWB</th><th>STATUS</th><th style="text-align:right;">TOTAL (LKR)</th></tr>';
+            tbody.innerHTML = rows.length ? rows.map(r => `
+                <tr>
+                    <td>${escapeHtml(r.order_date)}</td>
+                    <td><span class="order-code-badge">${escapeHtml(r.order_number)}</span></td>
+                    <td><strong>${escapeHtml(r.customer_name)}</strong><div class="cust-meta-sub">${escapeHtml(r.city_name)}</div></td>
+                    <td>${escapeHtml(r.courier_name)}<div class="cust-meta-sub">${escapeHtml(r.tracking_number || '—')}</div></td>
+                    <td><span class="status-pill status-${escapeHtml(r.status)}">${escapeHtml(String(r.status).replace(/_/g, ' '))}</span></td>
+                    <td style="text-align:right;"><strong class="order-amount-text">Rs. ${formatMoney(r.total_amount)}</strong></td>
+                </tr>
+            `).join('') : '<tr><td colspan="6" class="empty-cell">No orders match your report filters.</td></tr>';
+        }
+    } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">${escapeHtml(err.message)}</td></tr>`;
+        showToast(err.message || 'Failed to generate report', 'error');
+    }
+}
+
+// ============================================================
+// --- Courier Rate Slab Editor (Admin Only) ---
+// ============================================================
+function bindCourierRatesEvents() {
+    document.getElementById('btnSaveAllCourierRates')?.addEventListener('click', saveCourierRateSlabs);
+}
+
+async function loadCourierRateSlabs() {
+    const container = document.getElementById('courierRatesContainer');
+    if (!container) return;
+
+    try {
+        const res = await fetch('api/courier_rates.php');
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to load courier rate slabs');
+
+        const couriers = data.couriers || [];
+        container.innerHTML = couriers.map(cr => `
+            <div class="card orders-main-card">
+                <div class="card-header" style="padding:14px 20px; border-bottom:1px solid var(--border); display:flex; justify-content:space-between; align-items:center;">
+                    <div style="display:flex; align-items:center; gap:10px;">
+                        <span style="font-size:18px;">&#128666;</span>
+                        <div>
+                            <h2 style="margin:0; font-size:16px; font-weight:800; color:var(--obsidian);">${escapeHtml(cr.name)}</h2>
+                            <span class="muted" style="font-size:12px;">Code: <code>${escapeHtml(cr.code)}</code></span>
+                        </div>
+                    </div>
+                    <label style="display:inline-flex; align-items:center; gap:7px; font-size:12.5px; font-weight:700; cursor:pointer;">
+                        <input type="checkbox" class="courier-active-toggle" data-courier-id="${cr.id}" ${Number(cr.is_active) === 1 ? 'checked' : ''}>
+                        Active Courier
+                    </label>
+                </div>
+                <div class="table-responsive">
+                    <table class="data-table orders-modern-table">
+                        <thead>
+                            <tr>
+                                <th>DELIVERY ZONE</th>
+                                <th style="width:130px;">BASE WEIGHT (g)</th>
+                                <th style="width:140px;">1ST KG RATE (Rs.)</th>
+                                <th style="width:130px;">EXTRA STEP (g)</th>
+                                <th style="width:140px;">EXTRA KG RATE (Rs.)</th>
+                                <th style="width:110px;">COD %</th>
+                                <th style="width:130px;">COD FIXED (Rs.)</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            ${(cr.slabs || []).map(s => `
+                                <tr class="rate-slab-row" data-slab-id="${s.id}">
+                                    <td><strong>${escapeHtml(s.zone_name)}</strong></td>
+                                    <td><input type="number" min="100" step="50" class="form-control slab-base-w" value="${s.base_weight_grams}"></td>
+                                    <td><input type="number" min="0" step="10" class="form-control slab-base-r" value="${s.base_rate}"></td>
+                                    <td><input type="number" min="100" step="50" class="form-control slab-extra-w" value="${s.extra_weight_grams}"></td>
+                                    <td><input type="number" min="0" step="10" class="form-control slab-extra-r" value="${s.extra_rate}"></td>
+                                    <td><input type="number" min="0" max="25" step="0.1" class="form-control slab-cod-pct" value="${s.cod_percentage}"></td>
+                                    <td><input type="number" min="0" step="10" class="form-control slab-cod-fixed" value="${s.cod_fixed_fee}"></td>
+                                </tr>
+                            `).join('')}
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        `).join('');
+    } catch (err) {
+        container.innerHTML = `<div class="card orders-main-card" style="padding:24px; color:var(--danger);">${escapeHtml(err.message)}</div>`;
+    }
+}
+
+async function saveCourierRateSlabs() {
+    const couriers = Array.from(document.querySelectorAll('.courier-active-toggle')).map(cb => ({
+        id: parseInt(cb.dataset.courierId, 10),
+        is_active: cb.checked ? 1 : 0,
+    }));
+
+    const slabs = Array.from(document.querySelectorAll('.rate-slab-row')).map(tr => ({
+        id: parseInt(tr.dataset.slabId, 10),
+        base_weight_grams: parseInt(tr.querySelector('.slab-base-w').value || '1000', 10),
+        base_rate: parseFloat(tr.querySelector('.slab-base-r').value || '0'),
+        extra_weight_grams: parseInt(tr.querySelector('.slab-extra-w').value || '1000', 10),
+        extra_rate: parseFloat(tr.querySelector('.slab-extra-r').value || '0'),
+        cod_percentage: parseFloat(tr.querySelector('.slab-cod-pct').value || '0'),
+        cod_fixed_fee: parseFloat(tr.querySelector('.slab-cod-fixed').value || '0'),
+    }));
+
+    const btn = document.getElementById('btnSaveAllCourierRates');
+    if (btn) { btn.disabled = true; btn.textContent = 'Saving...'; }
+
+    try {
+        const res = await fetch('api/courier_rates.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ couriers, slabs }),
+        });
+        const data = await res.json();
+        if (data.status !== 'success') throw new Error(data.error || 'Failed to save rate slabs');
+        showToast(data.message || 'Courier rate slabs saved!', 'success');
+    } catch (err) {
+        showToast(err.message || 'Failed to save courier rates', 'error');
+    } finally {
+        if (btn) { btn.disabled = false; btn.textContent = 'Save All Rate Slabs'; }
     }
 }

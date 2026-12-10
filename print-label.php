@@ -18,7 +18,8 @@ $stmt = $pdo->prepare('
            c.name AS customer_name, c.phone AS customer_phone, c.alt_phone AS customer_alt_phone,
            ct.name AS city_name, ct.postal_code, d.name AS district_name,
            cr.name AS courier_name, cr.code AS courier_code,
-           co.name AS company_name, co.phone AS company_phone, co.address AS company_address
+           co.name AS company_name, co.phone AS company_phone, co.address AS company_address,
+           co.label_note AS company_label_note
     FROM orders o
     INNER JOIN customers c ON c.id = o.customer_id
     INNER JOIN cities ct ON ct.id = o.city_id
@@ -37,7 +38,7 @@ if (!$order) {
 }
 
 $itemsStmt = $pdo->prepare('
-    SELECT oi.quantity, oi.unit_price, oi.line_total, p.name AS product_name, p.sku
+    SELECT oi.quantity, oi.unit_price, oi.line_total, oi.variant_label, p.name AS product_name, p.sku
     FROM order_items oi
     INNER JOIN products p ON p.id = oi.product_id
     WHERE oi.order_id = ?
@@ -364,7 +365,7 @@ $qrPayload    = implode(' | ', array_filter([
             <ul>
                 <?php foreach ($items as $it): ?>
                     <li>
-                        <span><?= (int) $it['quantity'] ?>&times; <?= htmlspecialchars($it['product_name']) ?></span>
+                        <span><?= (int) $it['quantity'] ?>&times; <?= htmlspecialchars($it['product_name']) ?><?= !empty($it['variant_label']) ? ' (' . htmlspecialchars($it['variant_label']) . ')' : '' ?></span>
                         <strong><?= htmlspecialchars($it['sku']) ?></strong>
                     </li>
                 <?php endforeach; ?>
@@ -376,8 +377,8 @@ $qrPayload    = implode(' | ', array_filter([
         <?php endif; ?>
 
         <div class="lbl-footer">
-            <span>Return Address: <?= htmlspecialchars($order['company_address']) ?></span>
-            <span>Hetxa OMS</span>
+            <span>Return: <?= htmlspecialchars($order['company_address']) ?></span>
+            <span><?= htmlspecialchars(!empty($order['company_label_note']) ? $order['company_label_note'] : 'Hetxa OMS') ?></span>
         </div>
     </div>
 

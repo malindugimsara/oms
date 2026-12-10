@@ -175,11 +175,25 @@ try {
     $lowStockCount = (int) $pdo->query("SELECT COUNT(*) FROM products WHERE company_id = {$companyId} AND (stock_qty - reserved_qty) <= low_stock_threshold")->fetchColumn();
     $codPendingAmt = (float) $pdo->query("SELECT COALESCE(SUM(GREATEST(0, COALESCE(NULLIF(cod_amount, 0), total_amount - paid_amount))), 0) FROM orders WHERE company_id = {$companyId} AND payment_method = 'cod' AND cod_settlement_status = 'pending' AND status NOT IN ('cancelled','returned')")->fetchColumn();
 
+    // 9. Recent Orders Live Feed (Latest 6)
+    $recStmt = $pdo->prepare('
+        SELECT o.id, o.order_number, o.status, o.total_amount, o.payment_method, o.created_at,
+               c.name AS customer_name, ct.name AS city_name
+        FROM orders o
+        INNER JOIN customers c ON c.id = o.customer_id
+        LEFT JOIN cities ct ON ct.id = o.city_id
+        WHERE o.company_id = ?
+        ORDER BY o.id DESC
+        LIMIT 6
+    ');
+    $recStmt->execute([$companyId]);
+    $recentOrders = $recStmt->fetchAll();
+
     echo json_encode([
-        'status'     => 'success',
-        'period'     => $period,
-        'summary'    => $summary,
-        'profit'     => [
+        'status'        => 'success',
+        'period'        => $period,
+        'summary'       => $summary,
+        'profit'        => [
             'gross_revenue'      => round($grossRevenue, 2),
             'total_cogs'         => round($totalCogs, 2),
             'net_profit'         => $netProfit,
@@ -187,12 +201,13 @@ try {
             'low_stock_count'    => $lowStockCount,
             'cod_pending_amount' => round($codPendingAmt, 2),
         ],
-        'top_cities' => $topCities,
-        'sources'    => $sources,
-        'couriers'   => $couriers,
-        'payments'   => $payments,
-        'categories' => $categories,
-        'trend'      => $trend,
+        'recent_orders' => $recentOrders,
+        'top_cities'    => $topCities,
+        'sources'       => $sources,
+        'couriers'      => $couriers,
+        'payments'      => $payments,
+        'categories'    => $categories,
+        'trend'         => $trend,
     ], JSON_PRETTY_PRINT);
 } catch (Throwable $e) {
     http_response_code(500);

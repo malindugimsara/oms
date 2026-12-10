@@ -16,12 +16,12 @@ const OMS_ROLE_PERMISSIONS = [
         'view_dashboard', 'view_orders', 'create_order', 'edit_order', 'update_order_status',
         'dispatch_orders', 'manage_returns', 'view_products', 'manage_products', 'delete_products',
         'view_customers', 'manage_customers', 'delete_customers', 'manage_courier_api', 'manage_users',
-        'manage_payments', 'manage_inventory',
+        'manage_payments', 'manage_inventory', 'manage_settings', 'view_reports',
     ],
     'operator' => [
         'view_dashboard', 'view_orders', 'create_order', 'edit_order', 'update_order_status',
         'dispatch_orders', 'manage_returns', 'view_products', 'manage_products',
-        'view_customers', 'manage_customers', 'manage_payments', 'manage_inventory',
+        'view_customers', 'manage_customers', 'manage_payments', 'manage_inventory', 'view_reports',
     ],
     'packing' => [
         'view_orders', 'update_order_status', 'dispatch_orders', 'manage_returns', 'view_products',
@@ -29,7 +29,7 @@ const OMS_ROLE_PERMISSIONS = [
     ],
     'accounts' => [
         'view_dashboard', 'view_orders', 'manage_returns', 'view_products', 'view_customers',
-        'manage_payments',
+        'manage_payments', 'view_reports',
     ],
 ];
 
@@ -143,4 +143,53 @@ function requireApiAuth(?string $permission = null): array
     }
 
     return $user;
+}
+
+
+/**
+ * Load company profile & invoice/label customization settings with safe defaults.
+ */
+function getCompanySettings(PDO $pdo, int $companyId = 1): array
+{
+    static $cache = [];
+    if (isset($cache[$companyId])) {
+        return $cache[$companyId];
+    }
+
+    $defaults = [
+        'id'             => $companyId,
+        'name'           => 'Hetxa Demo Store',
+        'phone'          => '',
+        'email'          => '',
+        'address'        => '',
+        'logo_path'      => 'assets/img/hetxa-logo.png',
+        'invoice_footer' => 'Thank you for shopping with us!',
+        'label_note'     => 'Handle with care. Check parcel before accepting.',
+    ];
+
+    try {
+        $stmt = $pdo->prepare('
+            SELECT id, name, phone, email, address, logo_path, invoice_footer, label_note,
+                   sms_api_url, sms_api_key, sms_sender_id
+            FROM companies
+            WHERE id = ?
+            LIMIT 1
+        ');
+        $stmt->execute([$companyId]);
+        $row = $stmt->fetch();
+        if ($row) {
+            foreach ($defaults as $k => $v) {
+                if (!isset($row[$k]) || $row[$k] === null || $row[$k] === '') {
+                    $row[$k] = $v;
+                }
+            }
+            $cache[$companyId] = $row;
+            return $row;
+        }
+    } catch (Throwable $e) {
+        // Fallback to defaults if migration not yet run
+    }
+
+    $cache[$companyId] = $defaults;
+    return $defaults;
 }

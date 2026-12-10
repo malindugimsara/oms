@@ -3,6 +3,7 @@
  * Shared Layout Header (Auth Guard, HTML head, Sidebar, Main wrapper, Topbar)
  * Expects $pageKey and $pageTitle to be set before requiring.
  */
+require_once __DIR__ . '/../../config/db.php';
 require_once __DIR__ . '/../../config/auth.php';
 
 $pageKey   = $pageKey ?? 'dashboard';
@@ -18,11 +19,15 @@ $pagePermMap = [
     'returns'            => 'manage_returns',
     'cod-reconciliation' => 'manage_payments',
     'inventory'          => 'manage_inventory',
+    'reports'            => 'view_reports',
+    'courier-rates'      => 'manage_settings',
     'users'              => 'manage_users',
+    'settings'           => 'manage_settings',
     'rate-calc'          => null,
 ];
 $requiredPermission = $requiredPermission ?? ($pagePermMap[$pageKey] ?? null);
 $currentUser        = requireAuth($requiredPermission);
+$companySettings    = getCompanySettings($pdo, (int) ($currentUser['company_id'] ?? 1));
 ?>
 <!DOCTYPE html>
 <html lang="en">
@@ -44,6 +49,14 @@ $currentUser        = requireAuth($requiredPermission);
     </script>
 </head>
 <body data-page="<?= htmlspecialchars($pageKey) ?>">
+    <script>
+        try {
+            if (localStorage.getItem('oms_sidebar_collapsed') === '1') {
+                document.body.classList.add('sidebar-is-collapsed');
+            }
+        } catch (e) {}
+    </script>
+    <div class="mobile-sidebar-backdrop" id="mobileSidebarBackdrop"></div>
     <div class="app-layout">
         <?php require __DIR__ . '/sidebar.php'; ?>
 

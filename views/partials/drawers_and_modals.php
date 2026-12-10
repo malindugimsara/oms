@@ -222,5 +222,51 @@
         </div>
     </div>
 
+    <!-- WhatsApp / SMS Customer Notification Modal -->
+    <div id="notifyModal" class="modal hidden">
+        <div class="modal-backdrop" id="notifyModalBackdrop"></div>
+        <div class="modal-content" style="max-width:560px;">
+            <div class="modal-header">
+                <div>
+                    <h3 id="notifyModalTitle" style="margin:0; font-size:17px; font-weight:800;">Customer Notification</h3>
+                    <div id="notifyModalSub" style="font-size:12px; color:#64748b; margin-top:2px;">1-Click WhatsApp &amp; SMS Gateway</div>
+                </div>
+                <button type="button" class="icon-btn" id="btnCloseNotifyModal" title="Close">&times;</button>
+            </div>
+            <div style="padding:18px 22px;">
+                <input type="hidden" id="notifyOrderId" value="0">
+                <input type="hidden" id="notifyTemplateKey" value="confirmed">
+
+                <div style="margin-bottom:12px;">
+                    <label style="display:block; font-size:11.5px; font-weight:700; color:#475569; margin-bottom:6px;">QUICK MESSAGE TEMPLATES</label>
+                    <div id="notifyTemplateTabs" style="display:flex; flex-wrap:wrap; gap:6px;"></div>
+                </div>
+
+                <div class="form-group" style="margin-bottom:12px;">
+                    <label for="notifyPhone" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:5px;">Recipient Phone *</label>
+                    <input type="text" id="notifyPhone" class="form-control" placeholder="0771234567" required>
+                </div>
+
+                <div class="form-group" style="margin-bottom:14px;">
+                    <label for="notifyMessage" style="display:block; font-size:12px; font-weight:700; color:#334155; margin-bottom:5px;">Message Preview (Editable) *</label>
+                    <textarea id="notifyMessage" class="form-control" rows="6" style="line-height:1.5; font-size:13px;"></textarea>
+                </div>
+
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; padding-top:12px; border-top:1px solid var(--border);">
+                    <span id="notifySmsModeBadge" class="brand-tag-pill" style="font-size:11px;">SMS Mode: Sandbox</span>
+                    <div style="display:flex; gap:8px;">
+                        <button type="button" class="btn btn-secondary" id="btnSendSmsNotify">&#128233; Send SMS</button>
+                        <button type="button" class="btn btn-primary" id="btnSendWaNotify" style="background:#16a34a;">&#128172; Send via WhatsApp</button>
+                    </div>
+                </div>
+
+                <div id="notifyHistoryWrap" style="margin-top:16px; padding-top:12px; border-top:1px dashed var(--border);">
+                    <div style="font-size:11px; font-weight:800; color:#64748b; text-transform:uppercase; margin-bottom:6px;">Recent Notification Log</div>
+                    <div id="notifyHistoryList" style="display:flex; flex-direction:column; gap:6px; max-height:150px; overflow-y:auto;"></div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast Container -->
     <div id="toastContainer" class="toast-container"></div>
